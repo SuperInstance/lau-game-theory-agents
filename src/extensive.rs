@@ -13,9 +13,7 @@ pub type PlayerId = Option<usize>;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum GameNode {
     /// Terminal node with payoffs for each player.
-    Terminal {
-        payoffs: Vec<f64>,
-    },
+    Terminal { payoffs: Vec<f64> },
     /// Decision node for a player.
     Decision {
         player: usize,
@@ -40,7 +38,10 @@ impl GameNode {
         GameNode::Decision {
             player,
             info_set: info_set.to_string(),
-            children: children.into_iter().map(|(a, n)| (a, Box::new(n))).collect(),
+            children: children
+                .into_iter()
+                .map(|(a, n)| (a, Box::new(n)))
+                .collect(),
         }
     }
 
@@ -49,7 +50,10 @@ impl GameNode {
         assert_eq!(probabilities.len(), outcomes.len());
         GameNode::Chance {
             probabilities,
-            outcomes: outcomes.into_iter().map(|(a, n)| (a, Box::new(n))).collect(),
+            outcomes: outcomes
+                .into_iter()
+                .map(|(a, n)| (a, Box::new(n)))
+                .collect(),
         }
     }
 
@@ -70,8 +74,12 @@ impl GameNode {
     pub fn n_players(&self) -> usize {
         match self {
             GameNode::Terminal { payoffs } => payoffs.len(),
-            GameNode::Decision { children, .. } => children.first().map(|(_, n)| n.n_players()).unwrap_or(0),
-            GameNode::Chance { outcomes, .. } => outcomes.first().map(|(_, n)| n.n_players()).unwrap_or(0),
+            GameNode::Decision { children, .. } => {
+                children.first().map(|(_, n)| n.n_players()).unwrap_or(0)
+            }
+            GameNode::Chance { outcomes, .. } => {
+                outcomes.first().map(|(_, n)| n.n_players()).unwrap_or(0)
+            }
         }
     }
 }
@@ -91,7 +99,9 @@ impl ExtensiveGame {
         Self {
             root,
             n_players,
-            player_names: (0..n_players).map(|i| format!("Player {}", i + 1)).collect(),
+            player_names: (0..n_players)
+                .map(|i| format!("Player {}", i + 1))
+                .collect(),
         }
     }
 
@@ -99,10 +109,7 @@ impl ExtensiveGame {
     pub fn backward_induction(&self) -> BackwardInductionResult {
         let mut strategies: Vec<Vec<(String, usize)>> = vec![Vec::new(); self.n_players];
         let value = self.backward_induction_node(&self.root, &mut strategies);
-        BackwardInductionResult {
-            strategies,
-            value,
-        }
+        BackwardInductionResult { strategies, value }
     }
 
     fn backward_induction_node(
@@ -112,7 +119,11 @@ impl ExtensiveGame {
     ) -> Vec<f64> {
         match node {
             GameNode::Terminal { payoffs } => payoffs.clone(),
-            GameNode::Decision { player, info_set, children } => {
+            GameNode::Decision {
+                player,
+                info_set,
+                children,
+            } => {
                 let p = *player;
                 let mut best_value = vec![f64::NEG_INFINITY; self.n_players];
                 let mut best_action = 0;
@@ -128,7 +139,10 @@ impl ExtensiveGame {
                 strategies[p].push((info_set.clone(), best_action));
                 best_value
             }
-            GameNode::Chance { probabilities, outcomes } => {
+            GameNode::Chance {
+                probabilities,
+                outcomes,
+            } => {
                 let mut expected = vec![0.0; self.n_players];
                 for (i, (_, child)) in outcomes.iter().enumerate() {
                     let child_value = self.backward_induction_node(child, strategies);
@@ -150,10 +164,16 @@ impl ExtensiveGame {
         match node {
             GameNode::Terminal { .. } => 1,
             GameNode::Decision { children, .. } => {
-                1 + children.iter().map(|(_, n)| self.count_nodes_recursive(n)).sum::<usize>()
+                1 + children
+                    .iter()
+                    .map(|(_, n)| self.count_nodes_recursive(n))
+                    .sum::<usize>()
             }
             GameNode::Chance { outcomes, .. } => {
-                1 + outcomes.iter().map(|(_, n)| self.count_nodes_recursive(n)).sum::<usize>()
+                1 + outcomes
+                    .iter()
+                    .map(|(_, n)| self.count_nodes_recursive(n))
+                    .sum::<usize>()
             }
         }
     }
@@ -167,10 +187,18 @@ impl ExtensiveGame {
         match node {
             GameNode::Terminal { .. } => 0,
             GameNode::Decision { children, .. } => {
-                1 + children.iter().map(|(_, n)| self.depth_recursive(n)).max().unwrap_or(0)
+                1 + children
+                    .iter()
+                    .map(|(_, n)| self.depth_recursive(n))
+                    .max()
+                    .unwrap_or(0)
             }
             GameNode::Chance { outcomes, .. } => {
-                1 + outcomes.iter().map(|(_, n)| self.depth_recursive(n)).max().unwrap_or(0)
+                1 + outcomes
+                    .iter()
+                    .map(|(_, n)| self.depth_recursive(n))
+                    .max()
+                    .unwrap_or(0)
             }
         }
     }
@@ -203,14 +231,25 @@ pub fn centipede_game(n_stages: usize) -> ExtensiveGame {
             return GameNode::terminal(vec![n_stages as f64 + 2.0, n_stages as f64 + 2.0]);
         }
         let player = stage % 2;
-        let take_payoff_p1 = if player == 0 { (stage as f64 + 2.0) } else { stage as f64 + 0.5 };
-        let take_payoff_p2 = if player == 1 { (stage as f64 + 2.0) } else { stage as f64 + 0.5 };
+        let take_payoff_p1 = if player == 0 {
+            (stage as f64 + 2.0)
+        } else {
+            stage as f64 + 0.5
+        };
+        let take_payoff_p2 = if player == 1 {
+            (stage as f64 + 2.0)
+        } else {
+            stage as f64 + 0.5
+        };
 
         GameNode::decision(
             player,
             &format!("stage_{}", stage),
             vec![
-                ("Take".to_string(), GameNode::terminal(vec![take_payoff_p1, take_payoff_p2])),
+                (
+                    "Take".to_string(),
+                    GameNode::terminal(vec![take_payoff_p1, take_payoff_p2]),
+                ),
                 ("Pass".to_string(), build(stage + 1, n_stages)),
             ],
         )
@@ -224,12 +263,19 @@ pub fn ultimatum_game(total: f64, offer_increment: f64) -> ExtensiveGame {
     let mut offer = 0.0;
     while offer <= total + 1e-10 {
         let responder_children = vec![
-            ("Accept".to_string(), GameNode::terminal(vec![total - offer, offer])),
+            (
+                "Accept".to_string(),
+                GameNode::terminal(vec![total - offer, offer]),
+            ),
             ("Reject".to_string(), GameNode::terminal(vec![0.0, 0.0])),
         ];
         children.push((
             format!("Offer {:.1}", offer),
-            GameNode::decision(1, &format!("respond_{:.0}", offer * 10.0), responder_children),
+            GameNode::decision(
+                1,
+                &format!("respond_{:.0}", offer * 10.0),
+                responder_children,
+            ),
         ));
         offer += offer_increment;
     }
@@ -242,10 +288,14 @@ mod tests {
 
     #[test]
     fn test_simple_game_tree() {
-        let tree = GameNode::decision(0, "root", vec![
-            ("Left".to_string(), GameNode::terminal(vec![2.0, 1.0])),
-            ("Right".to_string(), GameNode::terminal(vec![1.0, 2.0])),
-        ]);
+        let tree = GameNode::decision(
+            0,
+            "root",
+            vec![
+                ("Left".to_string(), GameNode::terminal(vec![2.0, 1.0])),
+                ("Right".to_string(), GameNode::terminal(vec![1.0, 2.0])),
+            ],
+        );
         let game = ExtensiveGame::new(tree);
         assert_eq!(game.n_players, 2);
         assert_eq!(game.count_nodes(), 3);
@@ -255,16 +305,34 @@ mod tests {
     #[test]
     fn test_backward_induction_simple() {
         // P1 chooses L or R, P2 responds
-        let tree = GameNode::decision(0, "root", vec![
-            ("Left".to_string(), GameNode::decision(1, "after_L", vec![
-                ("Up".to_string(), GameNode::terminal(vec![3.0, 1.0])),
-                ("Down".to_string(), GameNode::terminal(vec![1.0, 3.0])),
-            ])),
-            ("Right".to_string(), GameNode::decision(1, "after_R", vec![
-                ("Up".to_string(), GameNode::terminal(vec![2.0, 2.0])),
-                ("Down".to_string(), GameNode::terminal(vec![0.0, 4.0])),
-            ])),
-        ]);
+        let tree = GameNode::decision(
+            0,
+            "root",
+            vec![
+                (
+                    "Left".to_string(),
+                    GameNode::decision(
+                        1,
+                        "after_L",
+                        vec![
+                            ("Up".to_string(), GameNode::terminal(vec![3.0, 1.0])),
+                            ("Down".to_string(), GameNode::terminal(vec![1.0, 3.0])),
+                        ],
+                    ),
+                ),
+                (
+                    "Right".to_string(),
+                    GameNode::decision(
+                        1,
+                        "after_R",
+                        vec![
+                            ("Up".to_string(), GameNode::terminal(vec![2.0, 2.0])),
+                            ("Down".to_string(), GameNode::terminal(vec![0.0, 4.0])),
+                        ],
+                    ),
+                ),
+            ],
+        );
         let game = ExtensiveGame::new(tree);
         let result = game.backward_induction();
         // P2 should choose Down in both subgames (maximizes P2)
@@ -316,12 +384,21 @@ mod tests {
 
     #[test]
     fn test_game_depth_complex() {
-        let tree = GameNode::decision(0, "root", vec![
-            ("A".to_string(), GameNode::decision(1, "n1", vec![
-                ("X".to_string(), GameNode::terminal(vec![1.0, 2.0])),
-            ])),
-            ("B".to_string(), GameNode::terminal(vec![3.0, 0.0])),
-        ]);
+        let tree = GameNode::decision(
+            0,
+            "root",
+            vec![
+                (
+                    "A".to_string(),
+                    GameNode::decision(
+                        1,
+                        "n1",
+                        vec![("X".to_string(), GameNode::terminal(vec![1.0, 2.0]))],
+                    ),
+                ),
+                ("B".to_string(), GameNode::terminal(vec![3.0, 0.0])),
+            ],
+        );
         let game = ExtensiveGame::new(tree);
         assert_eq!(game.depth(), 2);
     }

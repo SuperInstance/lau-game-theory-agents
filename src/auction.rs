@@ -70,7 +70,10 @@ pub fn first_price_sealed_bid(bids: &[f64], reserve: f64) -> AuctionResult {
 /// Second-price sealed-bid (Vickrey) auction: highest bidder wins, pays second-highest bid.
 pub fn second_price_sealed_bid(bids: &[f64], reserve: f64) -> AuctionResult {
     let n = bids.len();
-    let mut indexed_bids: Vec<(usize, f64)> = bids.iter().copied().enumerate()
+    let mut indexed_bids: Vec<(usize, f64)> = bids
+        .iter()
+        .copied()
+        .enumerate()
         .filter(|(_, b)| *b >= reserve)
         .collect();
 
@@ -110,7 +113,10 @@ pub fn english_auction(valuations: &[f64], reserve: f64) -> AuctionResult {
 /// Optimal bid for bidder i with uniform [0,1] values and n bidders: b_i = (n-1)/n * v_i
 pub fn dutch_auction(valuations: &[f64], reserve: f64) -> AuctionResult {
     let n = valuations.len();
-    let bids: Vec<f64> = valuations.iter().map(|&v| ((n - 1) as f64 / n as f64) * v).collect();
+    let bids: Vec<f64> = valuations
+        .iter()
+        .map(|&v| ((n - 1) as f64 / n as f64) * v)
+        .collect();
     first_price_sealed_bid(&bids, reserve)
 }
 
@@ -123,9 +129,7 @@ pub fn optimal_reserve_uniform(n_bidders: usize) -> f64 {
 
 /// Revenue equivalence theorem verification:
 /// Under certain conditions, all standard auction formats yield the same expected revenue.
-pub fn revenue_equivalence_check(
-    valuations: &[f64],
-) -> RevenueEquivalenceResult {
+pub fn revenue_equivalence_check(valuations: &[f64]) -> RevenueEquivalenceResult {
     let n = valuations.len();
     let reserve = 0.0;
 
@@ -151,7 +155,8 @@ pub struct RevenueEquivalenceResult {
 /// Myerson's optimal auction for regular distributions.
 /// Computes virtual valuations and runs VCG-like mechanism.
 pub fn optimal_auction(valuations: &[f64], distribution: ValueDistribution) -> AuctionResult {
-    let virtual_vals: Vec<f64> = valuations.iter()
+    let virtual_vals: Vec<f64> = valuations
+        .iter()
         .map(|&v| virtual_valuation(v, &distribution))
         .collect();
 
@@ -221,7 +226,12 @@ fn virtual_valuation(v: f64, dist: &ValueDistribution) -> f64 {
     }
 }
 
-fn critical_payment(winner: usize, virtual_vals: &[f64], valuations: &[f64], dist: &ValueDistribution) -> f64 {
+fn critical_payment(
+    winner: usize,
+    virtual_vals: &[f64],
+    valuations: &[f64],
+    dist: &ValueDistribution,
+) -> f64 {
     // Find the critical virtual valuation (second highest or 0)
     let mut second_virtual = 0.0f64;
     for (i, &vv) in virtual_vals.iter().enumerate() {
@@ -236,9 +246,7 @@ fn critical_payment(winner: usize, virtual_vals: &[f64], valuations: &[f64], dis
             // φ(v) = 2v - high => v = (φ + high) / 2
             ((second_virtual + high) / 2.0).max(*low)
         }
-        ValueDistribution::Exponential { lambda } => {
-            second_virtual + 1.0 / lambda
-        }
+        ValueDistribution::Exponential { lambda } => second_virtual + 1.0 / lambda,
         ValueDistribution::Normal { .. } => {
             // Approximate inversion
             second_virtual
@@ -265,7 +273,7 @@ pub fn all_pay_auction(bids: &[f64], reserve: f64) -> AuctionResult {
     if let Some(w) = winner {
         allocations[w] = 1.0;
         surplus[w] = highest_bid - bids[w]; // Only winner gets value
-        // In all-pay, everyone pays their bid
+                                            // In all-pay, everyone pays their bid
     }
 
     AuctionResult {
@@ -318,7 +326,10 @@ mod tests {
 
     #[test]
     fn test_optimal_auction_uniform() {
-        let dist = ValueDistribution::Uniform { low: 0.0, high: 1.0 };
+        let dist = ValueDistribution::Uniform {
+            low: 0.0,
+            high: 1.0,
+        };
         let result = optimal_auction(&[0.8, 0.6, 0.4], dist);
         assert_eq!(result.winner, Some(0));
         assert!(result.payment > 0.0);

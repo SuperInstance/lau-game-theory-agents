@@ -48,9 +48,23 @@ impl BayesianGame {
     }
 
     /// Set payoff for a specific player, type profile, and strategy profile.
-    pub fn set_payoff(&mut self, player: usize, types: &[usize], strategies: &[usize], payoff: f64) {
-        let type_key = types.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(",");
-        let strat_key = strategies.iter().map(|s| s.to_string()).collect::<Vec<_>>().join(",");
+    pub fn set_payoff(
+        &mut self,
+        player: usize,
+        types: &[usize],
+        strategies: &[usize],
+        payoff: f64,
+    ) {
+        let type_key = types
+            .iter()
+            .map(|t| t.to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        let strat_key = strategies
+            .iter()
+            .map(|s| s.to_string())
+            .collect::<Vec<_>>()
+            .join(",");
         self.payoff_fn.entries[player]
             .entry(type_key)
             .or_insert_with(HashMap::new)
@@ -59,8 +73,16 @@ impl BayesianGame {
 
     /// Get payoff for a specific player, type profile, and strategy profile.
     pub fn get_payoff(&self, player: usize, types: &[usize], strategies: &[usize]) -> f64 {
-        let type_key = types.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(",");
-        let strat_key = strategies.iter().map(|s| s.to_string()).collect::<Vec<_>>().join(",");
+        let type_key = types
+            .iter()
+            .map(|t| t.to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        let strat_key = strategies
+            .iter()
+            .map(|s| s.to_string())
+            .collect::<Vec<_>>()
+            .join(",");
         self.payoff_fn.entries[player]
             .get(&type_key)
             .and_then(|m| m.get(&strat_key))
@@ -70,7 +92,9 @@ impl BayesianGame {
 
     /// Compute the probability of a type profile (independent types).
     pub fn type_profile_probability(&self, types: &[usize]) -> f64 {
-        types.iter().enumerate()
+        types
+            .iter()
+            .enumerate()
             .map(|(p, &t)| self.type_spaces[p][t].prior_probability)
             .product()
     }
@@ -97,7 +121,9 @@ impl BayesianGame {
             0,
             &mut |tp| {
                 let type_prob = self.type_profile_probability(&tp);
-                if type_prob < 1e-15 { return; }
+                if type_prob < 1e-15 {
+                    return;
+                }
 
                 // Enumerate all strategy profiles
                 let mut strat_profiles = vec![0usize; self.n_players];
@@ -121,7 +147,10 @@ impl BayesianGame {
     /// Apply Harsanyi transformation: convert to a normal form game with one player per type.
     pub fn harsanyi_transform(&self) -> HarsanyiGame {
         // Each "player" in the transformed game is a (player, type) pair
-        let transformed_players: Vec<(usize, usize)> = self.type_spaces.iter().enumerate()
+        let transformed_players: Vec<(usize, usize)> = self
+            .type_spaces
+            .iter()
+            .enumerate()
             .flat_map(|(p, types)| (0..types.len()).map(move |t| (p, t)))
             .collect();
 
@@ -145,11 +174,25 @@ fn enumerate_type_profiles_for<F: FnMut(&[usize])>(
         return;
     }
     if player_idx == fixed_player {
-        enumerate_type_profiles_for(type_spaces, fixed_player, fixed_type, current, player_idx + 1, callback);
+        enumerate_type_profiles_for(
+            type_spaces,
+            fixed_player,
+            fixed_type,
+            current,
+            player_idx + 1,
+            callback,
+        );
     } else {
         for t in 0..type_spaces[player_idx].len() {
             current[player_idx] = t;
-            enumerate_type_profiles_for(type_spaces, fixed_player, fixed_type, current, player_idx + 1, callback);
+            enumerate_type_profiles_for(
+                type_spaces,
+                fixed_player,
+                fixed_type,
+                current,
+                player_idx + 1,
+                callback,
+            );
         }
     }
 }
@@ -237,7 +280,9 @@ pub fn solve_bayesian_pure(game: &BayesianGame) -> Vec<BayesianNashEquilibrium> 
                 }
                 strat_rules.push(sr1);
                 strat_rules.push(sr2);
-                equilibria.push(BayesianNashEquilibrium { strategy_rules: strat_rules });
+                equilibria.push(BayesianNashEquilibrium {
+                    strategy_rules: strat_rules,
+                });
             }
         }
     }
@@ -254,11 +299,15 @@ fn is_bayesian_ne(game: &BayesianGame, rule1: &[usize], rule2: &[usize]) -> bool
     for t1 in 0..nt1 {
         let current_payoff = expected_payoff_pure(game, 0, t1, rule1, rule2);
         for alt_s in 0..n1 {
-            if alt_s == rule1[t1] { continue; }
+            if alt_s == rule1[t1] {
+                continue;
+            }
             let mut alt_rule = rule1.to_vec();
             alt_rule[t1] = alt_s;
             let alt_payoff = expected_payoff_pure(game, 0, t1, &alt_rule, rule2);
-            if alt_payoff > current_payoff + 1e-10 { return false; }
+            if alt_payoff > current_payoff + 1e-10 {
+                return false;
+            }
         }
     }
 
@@ -266,18 +315,32 @@ fn is_bayesian_ne(game: &BayesianGame, rule1: &[usize], rule2: &[usize]) -> bool
     for t2 in 0..nt2 {
         let current_payoff = expected_payoff_pure(game, 1, t2, rule1, rule2);
         for alt_s in 0..n2 {
-            if alt_s == rule2[t2] { continue; }
+            if alt_s == rule2[t2] {
+                continue;
+            }
             let mut alt_rule = rule2.to_vec();
             alt_rule[t2] = alt_s;
             let alt_payoff = expected_payoff_pure(game, 1, t2, rule1, &alt_rule);
-            if alt_payoff > current_payoff + 1e-10 { return false; }
+            if alt_payoff > current_payoff + 1e-10 {
+                return false;
+            }
         }
     }
     true
 }
 
-fn expected_payoff_pure(game: &BayesianGame, player: usize, player_type: usize, rule1: &[usize], rule2: &[usize]) -> f64 {
-    let nt_other = if player == 0 { game.type_spaces[1].len() } else { game.type_spaces[0].len() };
+fn expected_payoff_pure(
+    game: &BayesianGame,
+    player: usize,
+    player_type: usize,
+    rule1: &[usize],
+    rule2: &[usize],
+) -> f64 {
+    let nt_other = if player == 0 {
+        game.type_spaces[1].len()
+    } else {
+        game.type_spaces[0].len()
+    };
     let mut total = 0.0;
 
     for t_other in 0..nt_other {
@@ -304,12 +367,24 @@ mod tests {
             2,
             vec![
                 vec![
-                    PlayerType { id: "high".into(), prior_probability: 0.5 },
-                    PlayerType { id: "low".into(), prior_probability: 0.5 },
+                    PlayerType {
+                        id: "high".into(),
+                        prior_probability: 0.5,
+                    },
+                    PlayerType {
+                        id: "low".into(),
+                        prior_probability: 0.5,
+                    },
                 ],
                 vec![
-                    PlayerType { id: "high".into(), prior_probability: 0.5 },
-                    PlayerType { id: "low".into(), prior_probability: 0.5 },
+                    PlayerType {
+                        id: "high".into(),
+                        prior_probability: 0.5,
+                    },
+                    PlayerType {
+                        id: "low".into(),
+                        prior_probability: 0.5,
+                    },
                 ],
             ],
             vec![2, 2],
@@ -320,8 +395,16 @@ mod tests {
             for t2 in 0..2 {
                 for s1 in 0..2 {
                     for s2 in 0..2 {
-                        let p1 = if t1 == 0 { (s1 + 1) as f64 * (s2 + 1) as f64 } else { (2 - s1) as f64 };
-                        let p2 = if t2 == 0 { (s2 + 1) as f64 * (s1 + 1) as f64 } else { (2 - s2) as f64 };
+                        let p1 = if t1 == 0 {
+                            (s1 + 1) as f64 * (s2 + 1) as f64
+                        } else {
+                            (2 - s1) as f64
+                        };
+                        let p2 = if t2 == 0 {
+                            (s2 + 1) as f64 * (s1 + 1) as f64
+                        } else {
+                            (2 - s2) as f64
+                        };
                         game.set_payoff(0, &[t1, t2], &[s1, s2], p1);
                         game.set_payoff(1, &[t1, t2], &[s1, s2], p2);
                     }

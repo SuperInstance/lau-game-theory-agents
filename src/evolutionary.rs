@@ -1,8 +1,8 @@
 //! Evolutionary game theory: replicator dynamics, ESS, fitness landscapes.
 
+use crate::normal_form::NormalFormGame;
 use nalgebra::{DMatrix, DVector};
 use serde::{Deserialize, Serialize};
-use crate::normal_form::NormalFormGame;
 
 /// Configuration for evolutionary dynamics simulation.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -13,7 +13,10 @@ pub struct EvolutionaryConfig {
 
 impl Default for EvolutionaryConfig {
     fn default() -> Self {
-        Self { time_steps: 1000, dt: 0.01 }
+        Self {
+            time_steps: 1000,
+            dt: 0.01,
+        }
     }
 }
 
@@ -55,12 +58,16 @@ pub fn replicator_dynamics(
 
         // Clamp negatives to zero
         for v in x.iter_mut() {
-            if *v < 0.0 { *v = 0.0; }
+            if *v < 0.0 {
+                *v = 0.0;
+            }
         }
 
         // Renormalize
         let sum: f64 = x.iter().sum();
-        if sum > 1e-15 { x /= sum; }
+        if sum > 1e-15 {
+            x /= sum;
+        }
 
         trajectory.push(x.clone());
 
@@ -74,7 +81,11 @@ pub fn replicator_dynamics(
         }
     }
 
-    EvolutionaryResult { trajectory, avg_fitness, converged }
+    EvolutionaryResult {
+        trajectory,
+        avg_fitness,
+        converged,
+    }
 }
 
 /// Check if a strategy is an Evolutionarily Stable Strategy (ESS).
@@ -94,7 +105,9 @@ pub fn is_ess(payoff_matrix: &DMatrix<f64>, strategy: &DVector<f64>) -> bool {
 
         // Skip if y == x (same pure strategy)
         let diff = &y - x;
-        if diff.norm() < 1e-10 { continue; }
+        if diff.norm() < 1e-10 {
+            continue;
+        }
 
         let ay = payoff_matrix * &y;
         let yax = y.dot(&ax);
@@ -116,19 +129,23 @@ pub fn is_ess(payoff_matrix: &DMatrix<f64>, strategy: &DVector<f64>) -> bool {
 
     // Also check mixed strategies (sample some)
     for i in 0..n {
-        for j in (i+1)..n {
+        for j in (i + 1)..n {
             for &alpha in &[0.1, 0.3, 0.5, 0.7, 0.9] {
                 let mut y = DVector::zeros(n);
                 y[i] = alpha;
                 y[j] = 1.0 - alpha;
 
                 let yax = y.dot(&ax);
-                if yax > xax + 1e-10 { return false; }
+                if yax > xax + 1e-10 {
+                    return false;
+                }
                 if (yax - xax).abs() < 1e-10 {
                     let ay_full = payoff_matrix * &y;
                     let xay = x.dot(&ay_full);
                     let yay = y.dot(&ay_full);
-                    if xay <= yay + 1e-10 { return false; }
+                    if xay <= yay + 1e-10 {
+                        return false;
+                    }
                 }
             }
         }
@@ -140,11 +157,13 @@ pub fn is_ess(payoff_matrix: &DMatrix<f64>, strategy: &DVector<f64>) -> bool {
 /// Find all pure ESS in a symmetric game.
 pub fn find_pure_ess(payoff_matrix: &DMatrix<f64>) -> Vec<usize> {
     let n = payoff_matrix.nrows();
-    (0..n).filter(|&i| {
-        let mut x = DVector::zeros(n);
-        x[i] = 1.0;
-        is_ess(payoff_matrix, &x)
-    }).collect()
+    (0..n)
+        .filter(|&i| {
+            let mut x = DVector::zeros(n);
+            x[i] = 1.0;
+            is_ess(payoff_matrix, &x)
+        })
+        .collect()
 }
 
 /// Fitness landscape: compute fitness of each pure strategy against the population.
@@ -214,7 +233,9 @@ fn rand_simple() -> f64 {
     }
     STATE.with(|s| {
         let mut v = s.get();
-        v = v.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        v = v
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         s.set(v);
         ((v >> 33) as f64) / (1u64 << 31) as f64
     })
@@ -230,18 +251,12 @@ pub struct MoranResult {
 
 /// Hawk-Dove game payoff matrix.
 pub fn hawk_dove_matrix(v: f64, c: f64) -> DMatrix<f64> {
-    DMatrix::from_row_slice(2, 2, &[
-        (v - c) / 2.0, v,
-        0.0, v / 2.0,
-    ])
+    DMatrix::from_row_slice(2, 2, &[(v - c) / 2.0, v, 0.0, v / 2.0])
 }
 
 /// Coordination game payoff matrix.
 pub fn coordination_matrix(a: f64, b: f64) -> DMatrix<f64> {
-    DMatrix::from_row_slice(2, 2, &[
-        a, 0.0,
-        0.0, b,
-    ])
+    DMatrix::from_row_slice(2, 2, &[a, 0.0, 0.0, b])
 }
 
 #[cfg(test)]
@@ -252,7 +267,10 @@ mod tests {
     fn test_replicator_convergence_coordination() {
         let a = coordination_matrix(3.0, 2.0);
         let init = DVector::from_vec(vec![0.6, 0.4]);
-        let config = EvolutionaryConfig { time_steps: 5000, dt: 0.01 };
+        let config = EvolutionaryConfig {
+            time_steps: 5000,
+            dt: 0.01,
+        };
         let result = replicator_dynamics(&a, &init, &config);
         // Should converge to one of the pure strategies
         let final_freq = result.trajectory.last().unwrap();
@@ -295,7 +313,10 @@ mod tests {
     fn test_replicator_preserves_sum() {
         let a = coordination_matrix(3.0, 2.0);
         let init = DVector::from_vec(vec![0.3, 0.7]);
-        let config = EvolutionaryConfig { time_steps: 100, dt: 0.01 };
+        let config = EvolutionaryConfig {
+            time_steps: 100,
+            dt: 0.01,
+        };
         let result = replicator_dynamics(&a, &init, &config);
         for freq in &result.trajectory {
             let sum: f64 = freq.iter().sum();
@@ -316,7 +337,7 @@ mod tests {
     fn test_hawk_dove_ess_mixed() {
         let a = hawk_dove_matrix(4.0, 6.0);
         let mixed = DVector::from_vec(vec![0.4, 0.6]); // V/C = 4/6 ≈ 0.67... mixed ESS at V/C
-        // The mixed ESS for Hawk-Dove is at p(hawk) = V/C = 2/3
+                                                       // The mixed ESS for Hawk-Dove is at p(hawk) = V/C = 2/3
         let p_hawk = 4.0 / 6.0;
         let ess_strat = DVector::from_vec(vec![p_hawk, 1.0 - p_hawk]);
         assert!(is_ess(&a, &ess_strat));

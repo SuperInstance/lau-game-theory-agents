@@ -18,7 +18,11 @@ impl Mechanism {
     pub fn new(valuations: Vec<Vec<f64>>) -> Self {
         let n_agents = valuations.len();
         let n_outcomes = valuations.first().map(|v| v.len()).unwrap_or(0);
-        Self { n_agents, n_outcomes, valuations }
+        Self {
+            n_agents,
+            n_outcomes,
+            valuations,
+        }
     }
 
     /// Compute the efficient allocation (maximizes social welfare).
@@ -46,7 +50,10 @@ impl Mechanism {
 
         for p in 0..self.n_agents {
             // Social welfare without agent p at the chosen allocation
-            let sw_chosen_without_p: f64 = self.valuations.iter().enumerate()
+            let sw_chosen_without_p: f64 = self
+                .valuations
+                .iter()
+                .enumerate()
                 .filter(|(i, _)| *i != p)
                 .map(|(_, v)| v[allocation])
                 .sum();
@@ -55,7 +62,10 @@ impl Mechanism {
             let mut best_alt = 0;
             let mut best_alt_welfare = f64::NEG_INFINITY;
             for o in 0..self.n_outcomes {
-                let w: f64 = self.valuations.iter().enumerate()
+                let w: f64 = self
+                    .valuations
+                    .iter()
+                    .enumerate()
                     .filter(|(i, _)| *i != p)
                     .map(|(_, v)| v[o])
                     .sum();
@@ -92,7 +102,12 @@ pub struct VCGResult {
 
 /// Check if a mechanism is dominant-strategy incentive compatible (DSIC).
 /// A mechanism is DSIC if truthful reporting is a dominant strategy.
-pub fn is_dsic<F>(mechanism_fn: F, n_agents: usize, n_outcomes: usize, valuations: &Vec<Vec<f64>>) -> bool
+pub fn is_dsic<F>(
+    mechanism_fn: F,
+    n_agents: usize,
+    n_outcomes: usize,
+    valuations: &Vec<Vec<f64>>,
+) -> bool
 where
     F: Fn(&Vec<Vec<f64>>) -> (usize, Vec<f64>),
 {
@@ -107,7 +122,11 @@ where
             // Agent p reports fake_val as their value for each outcome
             // Simple test: just change one outcome's value
             for o in 0..n_outcomes {
-                fake_vals[p][o] = if o == fake_val { valuations[p][o] + 10.0 } else { valuations[p][o] - 10.0 };
+                fake_vals[p][o] = if o == fake_val {
+                    valuations[p][o] + 10.0
+                } else {
+                    valuations[p][o] - 10.0
+                };
             }
             let (fake_alloc, fake_payments) = mechanism_fn(&fake_vals);
             let fake_payoff = valuations[p][fake_alloc] - fake_payments[p];
@@ -145,7 +164,10 @@ impl SocialChoiceFunction for UtilitarianSCF {
         let mut best_w = f64::NEG_INFINITY;
         for o in 0..n_outcomes {
             let w: f64 = valuations.iter().map(|v| v[o]).sum();
-            if w > best_w { best_w = w; best = o; }
+            if w > best_w {
+                best_w = w;
+                best = o;
+            }
         }
         best
     }
@@ -163,10 +185,16 @@ impl SocialChoiceFunction for AffineMaximizerSCF {
         let mut best = 0;
         let mut best_w = f64::NEG_INFINITY;
         for o in 0..n_outcomes {
-            let w: f64 = valuations.iter().enumerate()
+            let w: f64 = valuations
+                .iter()
+                .enumerate()
                 .map(|(i, v)| self.weights[i] * v[o])
-                .sum::<f64>() + self.offsets.get(o).copied().unwrap_or(0.0);
-            if w > best_w { best_w = w; best = o; }
+                .sum::<f64>()
+                + self.offsets.get(o).copied().unwrap_or(0.0);
+            if w > best_w {
+                best_w = w;
+                best = o;
+            }
         }
         best
     }
@@ -182,7 +210,9 @@ pub fn check_revelation_principle<F>(
 where
     F: Fn(&Vec<Vec<f64>>) -> (usize, Vec<f64>),
 {
-    test_valuations.iter().all(|vals| is_dsic(&mechanism_fn, n_agents, n_outcomes, vals))
+    test_valuations
+        .iter()
+        .all(|vals| is_dsic(&mechanism_fn, n_agents, n_outcomes, vals))
 }
 
 #[cfg(test)]
@@ -191,9 +221,9 @@ mod tests {
 
     fn example_valuations() -> Vec<Vec<f64>> {
         vec![
-            vec![10.0, 5.0, 0.0],   // Agent 0
-            vec![0.0, 8.0, 3.0],    // Agent 1
-            vec![2.0, 4.0, 9.0],    // Agent 2
+            vec![10.0, 5.0, 0.0], // Agent 0
+            vec![0.0, 8.0, 3.0],  // Agent 1
+            vec![2.0, 4.0, 9.0],  // Agent 2
         ]
     }
 
@@ -244,10 +274,7 @@ mod tests {
 
     #[test]
     fn test_vcg_two_agents() {
-        let vals = vec![
-            vec![5.0, 10.0],
-            vec![8.0, 3.0],
-        ];
+        let vals = vec![vec![5.0, 10.0], vec![8.0, 3.0]];
         let m = Mechanism::new(vals);
         let result = m.vcg();
         // Welfare: o0=13, o1=13 -> tie, pick first

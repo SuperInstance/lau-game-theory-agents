@@ -36,7 +36,10 @@ impl CooperativeGame {
 
     /// Value of a coalition.
     pub fn value(&self, coalition: u64) -> f64 {
-        self.characteristic_fn.get(&coalition).copied().unwrap_or(0.0)
+        self.characteristic_fn
+            .get(&coalition)
+            .copied()
+            .unwrap_or(0.0)
     }
 
     /// Grand coalition value.
@@ -60,7 +63,9 @@ impl CooperativeGame {
 
             // Sum over all coalitions not containing player
             for mask in 0..(1u64 << n) {
-                if mask & player_bit != 0 { continue; }
+                if mask & player_bit != 0 {
+                    continue;
+                }
                 let s_size = mask.count_ones() as usize;
                 let coalition_with = mask | player_bit;
 
@@ -78,11 +83,15 @@ impl CooperativeGame {
         let n = self.n_players;
         // Efficiency: sum = v(N)
         let total: f64 = allocation.iter().sum();
-        if (total - self.grand_coalition_value()).abs() > 1e-8 { return false; }
+        if (total - self.grand_coalition_value()).abs() > 1e-8 {
+            return false;
+        }
 
         // Individual rationality
         for i in 0..n {
-            if allocation[i] < self.value(1u64 << i) - 1e-8 { return false; }
+            if allocation[i] < self.value(1u64 << i) - 1e-8 {
+                return false;
+            }
         }
 
         // Coalitional rationality
@@ -91,7 +100,9 @@ impl CooperativeGame {
                 .filter(|&i| mask & (1u64 << i) != 0)
                 .map(|i| allocation[i])
                 .sum();
-            if coalition_sum < self.value(mask) - 1e-8 { return false; }
+            if coalition_sum < self.value(mask) - 1e-8 {
+                return false;
+            }
         }
         true
     }
@@ -133,7 +144,9 @@ impl CooperativeGame {
         let n = self.n_players;
         for s1 in 1u64..(1u64 << n) {
             for s2 in 1u64..(1u64 << n) {
-                if s1 & s2 != 0 { continue; }
+                if s1 & s2 != 0 {
+                    continue;
+                }
                 if self.value(s1 | s2) < self.value(s1) + self.value(s2) - 1e-10 {
                     return false;
                 }
@@ -147,15 +160,21 @@ impl CooperativeGame {
         let n = self.n_players;
         for s in 0u64..(1u64 << n) {
             for i in 0..n {
-                if s & (1u64 << i) != 0 { continue; }
+                if s & (1u64 << i) != 0 {
+                    continue;
+                }
                 for j in (i + 1)..n {
-                    if s & (1u64 << j) != 0 { continue; }
+                    if s & (1u64 << j) != 0 {
+                        continue;
+                    }
                     let s_union_i = s | (1u64 << i);
                     let s_union_j = s | (1u64 << j);
                     let s_union_ij = s | (1u64 << i) | (1u64 << j);
                     let marginal_i = self.value(s_union_i) - self.value(s);
                     let marginal_ij = self.value(s_union_ij) - self.value(s_union_j);
-                    if marginal_ij < marginal_i - 1e-10 { return false; }
+                    if marginal_ij < marginal_i - 1e-10 {
+                        return false;
+                    }
                 }
             }
         }
@@ -176,7 +195,9 @@ impl CooperativeGame {
             let mut worst_coalition = 0u64;
 
             for mask in 1u64..(1u64 << n) {
-                if mask == (1u64 << n) - 1 { continue; }
+                if mask == (1u64 << n) - 1 {
+                    continue;
+                }
                 let coalition_sum: f64 = (0..n)
                     .filter(|&i| mask & (1u64 << i) != 0)
                     .map(|i| allocation[i])
@@ -188,17 +209,29 @@ impl CooperativeGame {
                 }
             }
 
-            if max_excess < 1e-10 { break; }
+            if max_excess < 1e-10 {
+                break;
+            }
 
             // Transfer from players not in worst coalition to those in it
-            let in_coal: Vec<usize> = (0..n).filter(|&i| worst_coalition & (1u64 << i) != 0).collect();
-            let out_coal: Vec<usize> = (0..n).filter(|&i| worst_coalition & (1u64 << i) == 0).collect();
+            let in_coal: Vec<usize> = (0..n)
+                .filter(|&i| worst_coalition & (1u64 << i) != 0)
+                .collect();
+            let out_coal: Vec<usize> = (0..n)
+                .filter(|&i| worst_coalition & (1u64 << i) == 0)
+                .collect();
 
-            if in_coal.is_empty() || out_coal.is_empty() { break; }
+            if in_coal.is_empty() || out_coal.is_empty() {
+                break;
+            }
 
             let transfer = max_excess / (in_coal.len() + out_coal.len()) as f64;
-            for &i in &in_coal { allocation[i] += transfer; }
-            for &i in &out_coal { allocation[i] -= transfer; }
+            for &i in &in_coal {
+                allocation[i] += transfer;
+            }
+            for &i in &out_coal {
+                allocation[i] -= transfer;
+            }
         }
 
         allocation
@@ -211,7 +244,9 @@ impl CooperativeGame {
 
         for mask in 0..(1u64 << n) {
             for i in 0..n {
-                if mask & (1u64 << i) != 0 { continue; }
+                if mask & (1u64 << i) != 0 {
+                    continue;
+                }
                 let with_i = mask | (1u64 << i);
                 let marginal = self.value(with_i) - self.value(mask);
                 if marginal > 1e-10 {
@@ -221,7 +256,9 @@ impl CooperativeGame {
         }
 
         let total: usize = swings.iter().sum();
-        if total == 0 { return vec![0.0; n]; }
+        if total == 0 {
+            return vec![0.0; n];
+        }
         swings.iter().map(|&s| s as f64 / total as f64).collect()
     }
 }
@@ -242,7 +279,11 @@ pub fn voting_game(weights: &[f64], quota: f64) -> CooperativeGame {
             .filter(|&i| mask & (1u64 << i) != 0)
             .map(|i| weights[i])
             .sum();
-        if total >= quota { 1.0 } else { 0.0 }
+        if total >= quota {
+            1.0
+        } else {
+            0.0
+        }
     })
 }
 
@@ -285,9 +326,7 @@ mod tests {
     #[test]
     fn test_shapley_symmetry() {
         // Symmetric game: all players equal
-        let game = CooperativeGame::from_fn(3, |mask| {
-            mask.count_ones() as f64 * 2.0
-        });
+        let game = CooperativeGame::from_fn(3, |mask| mask.count_ones() as f64 * 2.0);
         let sv = game.shapley_value();
         assert!((sv[0] - sv[1]).abs() < 1e-10);
         assert!((sv[1] - sv[2]).abs() < 1e-10);

@@ -15,7 +15,10 @@ pub struct BargainingProblem {
 impl BargainingProblem {
     /// Create a new bargaining problem.
     pub fn new(disagreement: [f64; 2], feasible_set: Vec<[f64; 2]>) -> Self {
-        Self { disagreement, feasible_set }
+        Self {
+            disagreement,
+            feasible_set,
+        }
     }
 
     /// Simple bargaining problem with a linear frontier.
@@ -32,7 +35,8 @@ impl BargainingProblem {
 
     /// Filter feasible set to individually rational points.
     pub fn individually_rational(&self) -> Vec<[f64; 2]> {
-        self.feasible_set.iter()
+        self.feasible_set
+            .iter()
             .filter(|[u1, u2]| *u1 >= self.disagreement[0] && *u2 >= self.disagreement[1])
             .copied()
             .collect()
@@ -50,7 +54,9 @@ pub fn nash_bargaining_solution(problem: &BargainingProblem) -> [f64; 2] {
     for &[u1, u2] in &ir_set {
         let g1 = u1 - d[0];
         let g2 = u2 - d[1];
-        if g1 < 0.0 || g2 < 0.0 { continue; }
+        if g1 < 0.0 || g2 < 0.0 {
+            continue;
+        }
         let product = g1 * g2;
         if product > best_product {
             best_product = product;
@@ -167,17 +173,13 @@ pub struct AxiomCheck {
 }
 
 /// Check Nash axioms for a given solution.
-pub fn check_nash_axioms(
-    problem: &BargainingProblem,
-    solution: [f64; 2],
-) -> AxiomCheck {
+pub fn check_nash_axioms(problem: &BargainingProblem, solution: [f64; 2]) -> AxiomCheck {
     let d = problem.disagreement;
     let ir = problem.individually_rational();
 
     // Pareto efficiency: no other IR point dominates the solution
     let pareto = !ir.iter().any(|&[u1, u2]| {
-        u1 >= solution[0] && u2 >= solution[1] &&
-        (u1 > solution[0] || u2 > solution[1])
+        u1 >= solution[0] && u2 >= solution[1] && (u1 > solution[0] || u2 > solution[1])
     });
 
     // Symmetry: if the problem is symmetric (swap axes gives same set),
@@ -266,10 +268,7 @@ mod tests {
 
     #[test]
     fn test_individual_rationality() {
-        let problem = BargainingProblem::new(
-            [1.0, 1.0],
-            vec![[2.0, 3.0], [0.5, 4.0], [3.0, 0.5]],
-        );
+        let problem = BargainingProblem::new([1.0, 1.0], vec![[2.0, 3.0], [0.5, 4.0], [3.0, 0.5]]);
         let ir = problem.individually_rational();
         assert_eq!(ir.len(), 1); // Only [2.0, 3.0] is IR
     }
