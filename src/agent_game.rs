@@ -5,7 +5,6 @@ use crate::bargaining::{self, BargainingProblem};
 use crate::cooperative::CooperativeGame;
 use crate::evolutionary::{self, EvolutionaryConfig, EvolutionaryResult};
 use crate::extensive::{BackwardInductionResult, ExtensiveGame};
-use crate::mechanism::{self, Mechanism, VCGResult};
 use crate::nash::{self, NashEquilibrium};
 use crate::normal_form::NormalFormGame;
 use nalgebra::DVector;
@@ -107,7 +106,7 @@ impl AgentGame {
                     n_players: g.n_players,
                     equilibria,
                     dominant_strategies: dominant,
-                    pareto_optimal: vec![],
+                    pareto_optimal: pareto_profiles(g),
                 }
             }
             GameType::Extensive(g) => StrategicAnalysis {
@@ -211,15 +210,17 @@ impl AgentGame {
                 let equilibria = nash::support_enumeration(g);
                 if equilibria.is_empty() {
                     return StrategyRecommendation {
-                        action: "No equilibrium found".into(),
+                        action: "No equilibrium computed".into(),
                         confidence: 0.0,
-                        reasoning: "Game has no computable equilibrium in pure strategies".into(),
+                        reasoning: "The game is invalid or too large to enumerate".into(),
                     };
                 }
                 let ne = &equilibria[0];
-                let strat = &ne.strategies[player];
+                let Some(strat) = ne.strategies.get(player) else {
+                    return unknown_player();
+                };
                 let best = (0..strat.len())
-                    .max_by(|&a, &b| strat[a].partial_cmp(&strat[b]).unwrap())
+                    .max_by(|&a, &b| strat[a].total_cmp(&strat[b]))
                     .unwrap();
                 StrategyRecommendation {
                     action: format!("Play strategy {} (probability {:.2})", best, strat[best]),
@@ -249,17 +250,21 @@ impl AgentGame {
             }
             GameType::Cooperative(g) => {
                 let sv = g.shapley_value();
+                let Some(&share) = sv.get(player).filter(|v| v.is_finite()) else {
+                    return unknown_player();
+                };
                 StrategyRecommendation {
-                    action: format!("Demand allocation {:.2}", sv[player]),
+                    action: format!("Demand allocation {share:.2}"),
                     confidence: 0.8,
                     reasoning: "Based on Shapley value (fair allocation)".into(),
                 }
             }
             GameType::Auction(config) => {
-                let result =
-                    auction::second_price_sealed_bid(&config.valuations, config.reserve_price);
+                let Some(&value) = config.valuations.get(player) else {
+                    return unknown_player();
+                };
                 StrategyRecommendation {
-                    action: format!("Bid truthfully: {:.2}", config.valuations[player]),
+                    action: format!("Bid truthfully: {value:.2}"),
                     confidence: 1.0,
                     reasoning: "In a Vickrey auction, truthful bidding is a dominant strategy"
                         .into(),
@@ -308,6 +313,37 @@ pub struct StrategyRecommendation {
     pub action: String,
     pub confidence: f64,
     pub reasoning: String,
+}
+
+fn unknown_player() -> StrategyRecommendation {
+    StrategyRecommendation {
+        action: "No recommendation".into(),
+        confidence: 0.0,
+        reasoning: "There is no such player or no value for it".into(),
+    }
+}
+
+/// Pure strategy profiles that no other pure profile improves on for one player
+/// without hurting the other.
+fn pareto_profiles(g: &NormalFormGame) -> Vec<Vec<usize>> {
+    if !g.is_valid() || g.n_strategies[0].saturating_mul(g.n_strategies[1]) > 10_000 {
+        return vec![];
+    }
+    let profiles: Vec<[usize; 2]> = (0..g.n_strategies[0])
+        .flat_map(|i| (0..g.n_strategies[1]).map(move |j| [i, j]))
+        .collect();
+    let pay = |s: &[usize; 2]| (g.payoff(0, s), g.payoff(1, s));
+    profiles
+        .iter()
+        .filter(|s| {
+            let (a, b) = pay(s);
+            !profiles.iter().any(|t| {
+                let (x, y) = pay(t);
+                x >= a && y >= b && (x > a || y > b)
+            })
+        })
+        .map(|s| s.to_vec())
+        .collect()
 }
 
 #[cfg(test)]

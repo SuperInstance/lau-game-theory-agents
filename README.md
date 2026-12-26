@@ -20,43 +20,45 @@ lau-game-theory-agents = { git = "https://github.com/SuperInstance/lau-game-theo
 ## Quick Start
 
 ```rust
-use lau_game_theory_agents::*;
-use nalgebra::DMatrix;
+use lau_game_theory_agents::{auction, bargaining, nash, AgentGame, BargainingProblem, CooperativeGame, NormalFormGame};
 
-// Normal Form Game
-let payoff_a = DMatrix::from_row_slice(2, 2, &[3, 0, 5, 1]);
-let payoff_b = DMatrix::from_row_slice(2, 2, &[3, 5, 0, 1]);
-let game = NormalFormGame::new(2, 2, vec![payoff_a, payoff_b]);
-let equilibria = nash::find_equilibria(&game);
+fn main() {
+    // Normal form game
+    let game = NormalFormGame::from_arrays(2, 2, &[3.0, 0.0, 5.0, 1.0], &[3.0, 5.0, 0.0, 1.0]);
+    let equilibria = nash::support_enumeration(&game);
+    assert_eq!(equilibria.len(), 1);
 
-// Cooperative Game (Shapley Value)
-let coop = CooperativeGame::from_fn(3, |mask| match mask.count_ones() {
-    3 => 1.0, _ => 0.0
-});
-let shapley = coop.shapley_value();
+    // Cooperative game (Shapley value)
+    let coop = CooperativeGame::from_fn(3, |mask| if mask.count_ones() == 3 { 1.0 } else { 0.0 });
+    let shapley = coop.shapley_value();
+    assert_eq!(shapley.len(), 3);
 
-// Auction (Vickrey / Second Price)
-let result = auction::vickrey(&[10.0, 8.0, 12.0], 5.0);
+    // Auction (Vickrey / second price)
+    let result = auction::second_price_sealed_bid(&[10.0, 8.0, 12.0], 5.0);
+    assert_eq!(result.payment, 10.0);
 
-// Bargaining
-let problem = BargainingProblem::linear_frontier(100.0, [0.0, 0.0]);
-let sol = bargaining::nash_bargaining_solution(&problem);
+    // Bargaining
+    let problem = BargainingProblem::linear_frontier(100.0, [0.0, 0.0]);
+    let sol = bargaining::nash_bargaining_solution(&problem);
+    assert_eq!(sol, [50.0, 50.0]);
 
-// Unified API
-let agent_game = AgentGame::normal_form(game);
-let analysis = agent_game.analyze();
+    // Unified API
+    let agent_game = AgentGame::normal_form(game);
+    let analysis = agent_game.analyze();
+    assert_eq!(analysis.n_players, 2);
+}
 ```
 
 ## API Reference
 
 ### `normal_form` — NormalFormGame, payoff matrices, dominance, best response, Pareto optimality
-### `nash` — NashEquilibrium, find_equilibria (support enumeration)
+### `nash` — NashEquilibrium, support_enumeration()
 ### `extensive` — GameNode (Terminal/Decision/Chance), backward induction, subgame perfection
-### `cooperative` — CooperativeGame, shapley_value(), core(), nucleolus()
-### `bayesian` — BayesianGame, Harsanyi transformation, BNE
+### `cooperative` — CooperativeGame, shapley_value(), find_core_allocation(), nucleolus()
+### `bayesian` — BayesianGame, Harsanyi transformation, pure Bayesian equilibria
 ### `mechanism` — Mechanism, VCG, efficient_allocation(), incentive compatibility
-### `auction` — first_price_sealed_bid(), vickrey(), revenue equivalence
-### `bargaining` — nash_bargaining_solution(), kalai_smorodinsky(), rubinstein()
+### `auction` — first_price_sealed_bid(), second_price_sealed_bid(), revenue equivalence
+### `bargaining` — nash_bargaining_solution(), kalai_smorodinsky_solution(), rubinstein_bargaining()
 ### `evolutionary` — replicator_dynamics(), ESS check, fitness landscapes
 ### `agent_game` — AgentGame unified API, StrategicAnalysis, StrategyRecommendation
 
@@ -67,9 +69,18 @@ let analysis = agent_game.analyze();
 - **VCG**: Charge each agent the externality they impose on others.
 - **Replicator Dynamics**: dxᵢ/dt = xᵢ(fᵢ − f̄) where fᵢ = (Ax)ᵢ.
 
+## Limits
+
+Empty, NaN or `false` can also mean "not computed":
+
+- Support enumeration takes at most 20 strategies in total, and in degenerate games may not list every equilibrium.
+- The nucleolus takes at most 10 players; Shapley and Banzhaf 20; superadditivity and convexity checks 16.
+- `is_dsic` searches a fixed set of misreports. `true` is not a proof.
+- Backward induction needs perfect information.
+
 ## Testing
 
-75 tests covering all game types, equilibrium computation, mechanism design, and evolutionary dynamics.
+80 tests covering all game types, equilibrium computation, mechanism design, and evolutionary dynamics.
 
 ## License
 

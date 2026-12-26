@@ -15,6 +15,8 @@
 //! - `bargaining` — Nash bargaining, Rubinstein, Kalai-Smorodinsky
 //! - `agent_game` — Unified API for strategic reasoning
 
+#![allow(clippy::neg_cmp_op_on_partial_ord)]
+
 pub mod agent_game;
 pub mod auction;
 pub mod bargaining;
@@ -22,6 +24,9 @@ pub mod bayesian;
 pub mod cooperative;
 pub mod evolutionary;
 pub mod extensive;
+mod lp;
+// `!(a <= b)` is deliberate in places: a NaN must fail the check.
+
 pub mod mechanism;
 pub mod nash;
 pub mod normal_form;

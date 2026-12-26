@@ -13,10 +13,11 @@ pub struct NashEquilibrium {
 
 /// Compute all Nash equilibria of a 2-player normal form game via support enumeration.
 pub fn support_enumeration(game: &NormalFormGame) -> Vec<NashEquilibrium> {
-    assert_eq!(
-        game.n_players, 2,
-        "Support enumeration only for 2-player games"
-    );
+    // Empty also means "not computed": the work grows as 2 to the number of
+    // strategies, so more than 20 in total is not attempted.
+    if !game.is_valid() || game.n_strategies[0].saturating_add(game.n_strategies[1]) > 20 {
+        return vec![];
+    }
     let n1 = game.n_strategies[0];
     let n2 = game.n_strategies[1];
     let mut equilibria = Vec::new();
@@ -277,7 +278,9 @@ fn expected_payoff_2p(a: &nalgebra::DMatrix<f64>, p: &DVector<f64>, q: &DVector<
 
 /// Best response dynamics: iterate best responses until convergence.
 pub fn best_response_dynamics(game: &NormalFormGame, max_iter: usize) -> Option<NashEquilibrium> {
-    assert_eq!(game.n_players, 2);
+    if !game.is_valid() {
+        return None;
+    }
     let n1 = game.n_strategies[0];
     let n2 = game.n_strategies[1];
     let mut p = DVector::from_element(n1, 1.0 / n1 as f64);
@@ -316,12 +319,20 @@ pub fn best_response_dynamics(game: &NormalFormGame, max_iter: usize) -> Option<
 
 /// Verify Nash equilibrium conditions for a 2-player game.
 pub fn verify_nash(game: &NormalFormGame, ne: &NashEquilibrium) -> bool {
-    let p = &ne.strategies[0];
-    let q = &ne.strategies[1];
+    let [p, q] = ne.strategies.as_slice() else {
+        return false;
+    };
     let a = &game.payoffs[0];
     let b = &game.payoffs[1];
 
     // Check probabilities are valid
+    if !game.is_valid()
+        || p.len() != game.n_strategies[0]
+        || q.len() != game.n_strategies[1]
+        || p.iter().chain(q.iter()).any(|v| !v.is_finite())
+    {
+        return false;
+    }
     for i in 0..p.len() {
         if p[i] < -1e-8 {
             return false;

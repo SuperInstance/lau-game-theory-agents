@@ -1,7 +1,6 @@
 //! Extensive form games: game trees, backward induction, subgame perfection.
 
 use serde::{Deserialize, Serialize};
-use std::fmt;
 
 /// An action label.
 pub type Action = String;
@@ -47,7 +46,6 @@ impl GameNode {
 
     /// Create a chance node.
     pub fn chance(probabilities: Vec<f64>, outcomes: Vec<(Action, GameNode)>) -> Self {
-        assert_eq!(probabilities.len(), outcomes.len());
         GameNode::Chance {
             probabilities,
             outcomes: outcomes
@@ -107,6 +105,15 @@ impl ExtensiveGame {
 
     /// Backward induction: solve for subgame perfect equilibrium.
     pub fn backward_induction(&self) -> BackwardInductionResult {
+        // Backward induction needs perfect information. For a tree it cannot
+        // solve, the value is NaN and no strategies are given.
+        let mut seen = std::collections::HashSet::new();
+        if !solvable(&self.root, self.n_players, 0, &mut seen) {
+            return BackwardInductionResult {
+                strategies: vec![Vec::new(); self.n_players.min(64)],
+                value: vec![f64::NAN; self.n_players.min(64)],
+            };
+        }
         let mut strategies: Vec<Vec<(String, usize)>> = vec![Vec::new(); self.n_players];
         let value = self.backward_induction_node(&self.root, &mut strategies);
         BackwardInductionResult { strategies, value }
@@ -224,6 +231,8 @@ pub struct InformationSet {
 
 /// Centipede game constructor.
 pub fn centipede_game(n_stages: usize) -> ExtensiveGame {
+    // Capped: the tree is as deep as the number of stages.
+    let n_stages = n_stages.min(500);
     // Two players alternate. At each stage, can "take" (end game) or "pass" (continue).
     // Payoffs increase the longer they play.
     fn build(stage: usize, n_stages: usize) -> GameNode {
@@ -232,12 +241,12 @@ pub fn centipede_game(n_stages: usize) -> ExtensiveGame {
         }
         let player = stage % 2;
         let take_payoff_p1 = if player == 0 {
-            (stage as f64 + 2.0)
+            stage as f64 + 2.0
         } else {
             stage as f64 + 0.5
         };
         let take_payoff_p2 = if player == 1 {
-            (stage as f64 + 2.0)
+            stage as f64 + 2.0
         } else {
             stage as f64 + 0.5
         };
@@ -259,9 +268,16 @@ pub fn centipede_game(n_stages: usize) -> ExtensiveGame {
 
 /// Ultimatum game: proposer offers split, responder accepts/rejects.
 pub fn ultimatum_game(total: f64, offer_increment: f64) -> ExtensiveGame {
+    // Without a positive step and at most 10,000 offers there is no tree to
+    // build: the answer is a single leaf with unknown payoffs.
+    let offers = total / offer_increment;
+    if !(offer_increment > 0.0 && (0.0..=10_000.0).contains(&offers)) {
+        return ExtensiveGame::new(GameNode::terminal(vec![f64::NAN, f64::NAN]));
+    }
     let mut children = Vec::new();
-    let mut offer = 0.0;
-    while offer <= total + 1e-10 {
+    let mut offer;
+    for i in 0..=(offers + 1e-9) as usize {
+        offer = i as f64 * offer_increment;
         let responder_children = vec![
             (
                 "Accept".to_string(),
@@ -277,9 +293,50 @@ pub fn ultimatum_game(total: f64, offer_increment: f64) -> ExtensiveGame {
                 responder_children,
             ),
         ));
-        offer += offer_increment;
     }
     ExtensiveGame::new(GameNode::decision(0, "propose", children))
+}
+
+/// Every node has what backward induction needs: payoffs for all players,
+/// finite; a player that exists, with at least one action, in its own
+/// information set; chance probabilities that sum to 1; depth at most 1000.
+fn solvable(
+    node: &GameNode,
+    n: usize,
+    depth: usize,
+    seen: &mut std::collections::HashSet<(usize, String)>,
+) -> bool {
+    if depth > 1000 || n == 0 {
+        return false;
+    }
+    match node {
+        GameNode::Terminal { payoffs } => {
+            payoffs.len() == n && payoffs.iter().all(|p| p.is_finite())
+        }
+        GameNode::Decision {
+            player,
+            info_set,
+            children,
+        } => {
+            *player < n
+                && !children.is_empty()
+                && seen.insert((*player, info_set.clone()))
+                && children
+                    .iter()
+                    .all(|(_, c)| solvable(c, n, depth + 1, seen))
+        }
+        GameNode::Chance {
+            probabilities,
+            outcomes,
+        } => {
+            probabilities.len() == outcomes.len()
+                && probabilities.iter().all(|p| *p >= 0.0)
+                && (probabilities.iter().sum::<f64>() - 1.0).abs() < 1e-9
+                && outcomes
+                    .iter()
+                    .all(|(_, c)| solvable(c, n, depth + 1, seen))
+        }
+    }
 }
 
 #[cfg(test)]

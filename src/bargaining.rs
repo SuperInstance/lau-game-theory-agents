@@ -1,6 +1,5 @@
 //! Bargaining: Nash bargaining solution, Rubinstein alternating offers, Kalai-Smorodinsky.
 
-use nalgebra::DVector;
 use serde::{Deserialize, Serialize};
 
 /// A bargaining problem: feasible set and disagreement point.
@@ -50,6 +49,7 @@ pub fn nash_bargaining_solution(problem: &BargainingProblem) -> [f64; 2] {
 
     let mut best = d;
     let mut best_product = 0.0f64; // Product of gains
+    let mut best_sum = 0.0f64; // Breaks ties, so no gain is thrown away
 
     for &[u1, u2] in &ir_set {
         let g1 = u1 - d[0];
@@ -58,8 +58,9 @@ pub fn nash_bargaining_solution(problem: &BargainingProblem) -> [f64; 2] {
             continue;
         }
         let product = g1 * g2;
-        if product > best_product {
+        if product > best_product || (product == best_product && g1 + g2 > best_sum) {
             best_product = product;
+            best_sum = g1 + g2;
             best = [u1, u2];
         }
     }
@@ -79,51 +80,35 @@ pub fn kalai_smorodinsky_solution(problem: &BargainingProblem) -> [f64; 2] {
     let g1_max = u1_max - d[0];
     let g2_max = u2_max - d[1];
 
-    if g1_max <= 0.0 || g2_max <= 0.0 {
-        return d;
-    }
-
-    // Find the point on the frontier where g1/g1_max = g2/g2_max
-    // This is the KS line: parametrized by t ∈ [0,1]
-    // u1 = d1 + t * g1_max, u2 = d2 + t * g2_max
-    // Find intersection with Pareto frontier
-
+    // The point whose smaller share of the ideal gain is largest; ties go to
+    // the larger total share. A side that can gain nothing does not bind.
+    let share = |gain: f64, max: f64| if max > 0.0 { gain / max } else { 1.0 };
     let mut best = d;
-    let mut best_t = 0.0;
-    let mut best_diff = f64::INFINITY;
-
-    for t in (0..=1000).map(|i| i as f64 / 1000.0) {
-        let target = [d[0] + t * g1_max, d[1] + t * g2_max];
-        // Find closest feasible point
-        for &[u1, u2] in &ir_set {
-            if u1 >= target[0] - 1e-10 && u2 >= target[1] - 1e-10 {
-                let diff = (u1 - target[0]).abs() + (u2 - target[1]).abs();
-                if diff < best_diff {
-                    best_diff = diff;
-                    best_t = t;
-                    best = [u1, u2];
-                }
-            }
+    let mut best_key = (f64::NEG_INFINITY, f64::NEG_INFINITY);
+    for &[u1, u2] in &ir_set {
+        let (s1, s2) = (share(u1 - d[0], g1_max), share(u2 - d[1], g2_max));
+        let key = (s1.min(s2), s1 + s2);
+        if key > best_key {
+            best_key = key;
+            best = [u1, u2];
         }
     }
-
     best
 }
 
-/// Egalitarian solution: maximizes the minimum gain.
 pub fn egalitarian_solution(problem: &BargainingProblem) -> [f64; 2] {
     let d = problem.disagreement;
     let ir_set = problem.individually_rational();
 
     let mut best = d;
-    let mut best_min = f64::NEG_INFINITY;
+    let mut best_key = (f64::NEG_INFINITY, f64::NEG_INFINITY);
 
     for &[u1, u2] in &ir_set {
         let g1 = u1 - d[0];
         let g2 = u2 - d[1];
         let min_gain = g1.min(g2);
-        if min_gain > best_min {
-            best_min = min_gain;
+        if (min_gain, g1 + g2) > best_key {
+            best_key = (min_gain, g1 + g2);
             best = [u1, u2];
         }
     }
@@ -148,7 +133,13 @@ pub struct RubinsteinResult {
 
 /// Solve Rubinstein alternating offers with infinite horizon.
 pub fn rubinstein_bargaining(delta_1: f64, delta_2: f64) -> RubinsteinResult {
-    let share_1 = (1.0 - delta_2) / (1.0 - delta_1 * delta_2);
+    // Discount factors outside [0, 1], or both 1, have no answer.
+    let valid = (0.0..=1.0).contains(&delta_1) && (0.0..=1.0).contains(&delta_2);
+    let share_1 = if valid {
+        (1.0 - delta_2) / (1.0 - delta_1 * delta_2)
+    } else {
+        f64::NAN
+    };
     let share_2 = 1.0 - share_1;
     RubinsteinResult {
         share_1,
@@ -188,11 +179,24 @@ pub fn check_nash_axioms(problem: &BargainingProblem, solution: [f64; 2]) -> Axi
     let symmetry = !sym_problem || (solution[0] - solution[1]).abs() < 1e-8;
 
     // Scale invariance (simplified check)
-    let scale_invariance = true; // Would need transformed problem to check properly
-
-    // IIA (simplified check)
-    let iia = true; // Would need reduced problem to check properly
-
+    // These two are properties of a rule, so they are tested on the given
+    // point as the Nash rule's answer: on rescaled utilities, and on a smaller
+    // set that still holds the point.
+    let same = |x: [f64; 2], y: [f64; 2]| {
+        (x[0] - y[0]).abs() + (x[1] - y[1]).abs() <= 1e-8 * (1.0 + y[0].abs() + y[1].abs())
+    };
+    let rescale = |p: [f64; 2]| [2.0 * p[0] + 1.0, 3.0 * p[1] - 2.0];
+    let scaled = BargainingProblem::new(
+        rescale(d),
+        problem.feasible_set.iter().map(|&p| rescale(p)).collect(),
+    );
+    let scale_invariance = same(nash_bargaining_solution(&scaled), rescale(solution));
+    let mut smaller: Vec<[f64; 2]> = problem.feasible_set.iter().step_by(2).copied().collect();
+    smaller.push(solution);
+    let iia = same(
+        nash_bargaining_solution(&BargainingProblem::new(d, smaller)),
+        solution,
+    );
     AxiomCheck {
         pareto_efficiency: pareto,
         symmetry,

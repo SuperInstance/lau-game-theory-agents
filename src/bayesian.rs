@@ -54,7 +54,7 @@ impl BayesianGame {
         types: &[usize],
         strategies: &[usize],
         payoff: f64,
-    ) {
+    ) -> bool {
         let type_key = types
             .iter()
             .map(|t| t.to_string())
@@ -65,10 +65,12 @@ impl BayesianGame {
             .map(|s| s.to_string())
             .collect::<Vec<_>>()
             .join(",");
-        self.payoff_fn.entries[player]
-            .entry(type_key)
-            .or_insert_with(HashMap::new)
-            .insert(strat_key, payoff);
+        // False: there is no such player, so nothing was stored.
+        let Some(table) = self.payoff_fn.entries.get_mut(player) else {
+            return false;
+        };
+        table.entry(type_key).or_default().insert(strat_key, payoff);
+        true
     }
 
     /// Get payoff for a specific player, type profile, and strategy profile.
@@ -83,7 +85,11 @@ impl BayesianGame {
             .map(|s| s.to_string())
             .collect::<Vec<_>>()
             .join(",");
-        self.payoff_fn.entries[player]
+        let Some(table) = self.payoff_fn.entries.get(player) else {
+            return f64::NAN;
+        };
+        // A profile that was never set pays 0.
+        table
             .get(&type_key)
             .and_then(|m| m.get(&strat_key))
             .copied()
@@ -95,7 +101,12 @@ impl BayesianGame {
         types
             .iter()
             .enumerate()
-            .map(|(p, &t)| self.type_spaces[p][t].prior_probability)
+            .map(|(p, &t)| {
+                self.type_spaces
+                    .get(p)
+                    .and_then(|space| space.get(t))
+                    .map_or(f64::NAN, |x| x.prior_probability)
+            })
             .product()
     }
 
@@ -107,8 +118,27 @@ impl BayesianGame {
         strategy_rules: &[Vec<DVector<f64>>],
         player_type: usize,
     ) -> f64 {
+        let work = self
+            .type_spaces
+            .iter()
+            .map(Vec::len)
+            .chain(self.n_strategies.iter().copied())
+            .try_fold(1usize, |a, n| a.checked_mul(n));
+        let fits = self.type_spaces.len() == self.n_players
+            && self.n_strategies.len() == self.n_players
+            && player < self.n_players
+            && player_type < self.type_spaces[player].len()
+            && work.is_some_and(|w| w <= 1_000_000)
+            && strategy_rules.len() == self.n_players
+            && strategy_rules.iter().enumerate().all(|(p, rules)| {
+                rules.len() == self.type_spaces[p].len()
+                    && rules.iter().all(|r| r.len() == self.n_strategies[p])
+            });
+        if !fits {
+            return f64::NAN;
+        }
         let mut total = 0.0;
-        let n_types_other: Vec<usize> = self.type_spaces.iter().map(|ts| ts.len()).collect();
+        let _n_types_other: Vec<usize> = self.type_spaces.iter().map(|ts| ts.len()).collect();
 
         // Enumerate all type profiles
         let mut type_profiles = vec![0usize; self.n_players];
@@ -120,7 +150,7 @@ impl BayesianGame {
             &mut type_profiles,
             0,
             &mut |tp| {
-                let type_prob = self.type_profile_probability(&tp);
+                let type_prob = self.type_profile_probability(tp);
                 if type_prob < 1e-15 {
                     return;
                 }
@@ -136,7 +166,7 @@ impl BayesianGame {
                         for p in 0..self.n_players {
                             strat_prob *= strategy_rules[p][tp[p]][sp[p]];
                         }
-                        total += type_prob * strat_prob * self.get_payoff(player, &tp, &sp);
+                        total += type_prob * strat_prob * self.get_payoff(player, tp, sp);
                     },
                 );
             },
@@ -161,6 +191,7 @@ impl BayesianGame {
     }
 }
 
+#[allow(clippy::only_used_in_recursion)]
 fn enumerate_type_profiles_for<F: FnMut(&[usize])>(
     type_spaces: &[Vec<PlayerType>],
     fixed_player: usize,
@@ -236,7 +267,29 @@ pub struct BayesianNashEquilibrium {
 
 /// Solve a simple 2-player, 2-type Bayesian game by brute force over pure strategies.
 pub fn solve_bayesian_pure(game: &BayesianGame) -> Vec<BayesianNashEquilibrium> {
-    assert_eq!(game.n_players, 2);
+    // Empty also means "not computed": two players and at most 100,000 pairs
+    // of pure rules are handled, with finite priors.
+    let count = |p: usize| {
+        u32::try_from(game.type_spaces[p].len())
+            .ok()
+            .and_then(|t| (game.n_strategies[p] as u64).checked_pow(t))
+    };
+    if game.n_players != 2
+        || game.type_spaces.len() != 2
+        || game.n_strategies.len() != 2
+        || game.payoff_fn.entries.len() != 2
+        || game
+            .type_spaces
+            .iter()
+            .flatten()
+            .any(|t| !t.prior_probability.is_finite())
+        || count(0)
+            .zip(count(1))
+            .and_then(|(a, b)| a.checked_mul(b))
+            .is_none_or(|n| n > 100_000)
+    {
+        return vec![];
+    }
     let n1 = game.n_strategies[0];
     let n2 = game.n_strategies[1];
     let nt1 = game.type_spaces[0].len();
@@ -245,7 +298,6 @@ pub fn solve_bayesian_pure(game: &BayesianGame) -> Vec<BayesianNashEquilibrium> 
     let mut equilibria = Vec::new();
 
     // Enumerate all pure strategy rules: for each (type, strategy) combination
-    let total_combos = (0..nt1 * nt2 * n1 * n2).map(|_| true).count(); // just count
 
     for s1_types in 0..(n1 as u64).pow(nt1 as u32) {
         for s2_types in 0..(n2 as u64).pow(nt2 as u32) {

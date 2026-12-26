@@ -1,6 +1,5 @@
 //! Cooperative games: Shapley value, core, nucleolus.
 
-use nalgebra::DVector;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -25,11 +24,14 @@ impl CooperativeGame {
         }
     }
 
-    /// Create from a closure.
+    /// Tabulates `f` over all coalitions. Above 20 players nothing is
+    /// tabulated and the analyses report no result.
     pub fn from_fn<F: Fn(u64) -> f64>(n_players: usize, f: F) -> Self {
         let mut char_fn = HashMap::new();
-        for mask in 0..(1u64 << n_players) {
-            char_fn.insert(mask, f(mask));
+        if n_players <= MAX_PLAYERS {
+            for mask in 0..(1u64 << n_players) {
+                char_fn.insert(mask, f(mask));
+            }
         }
         Self::new(n_players, char_fn)
     }
@@ -44,7 +46,17 @@ impl CooperativeGame {
 
     /// Grand coalition value.
     pub fn grand_coalition_value(&self) -> f64 {
+        if !self.usable(MAX_PLAYERS) {
+            return f64::NAN;
+        }
         self.value((1u64 << self.n_players) - 1)
+    }
+
+    /// At most `limit` players, a table, and only finite values.
+    fn usable(&self, limit: usize) -> bool {
+        (1..=limit).contains(&self.n_players)
+            && !self.characteristic_fn.is_empty()
+            && self.characteristic_fn.values().all(|v| v.is_finite())
     }
 
     /// Check if a coalition S is empty.
@@ -52,28 +64,24 @@ impl CooperativeGame {
         coalition == 0
     }
 
-    /// Compute the Shapley value for all players.
+    /// NaN for every player if the game is too large or not finite.
     pub fn shapley_value(&self) -> Vec<f64> {
         let n = self.n_players;
+        if !self.usable(MAX_PLAYERS) {
+            return vec![f64::NAN; n.min(64)];
+        }
         let mut shapley = vec![0.0; n];
-
-        for player in 0..n {
-            let mut total = 0.0;
+        for (player, share) in shapley.iter_mut().enumerate() {
             let player_bit = 1u64 << player;
-
-            // Sum over all coalitions not containing player
             for mask in 0..(1u64 << n) {
                 if mask & player_bit != 0 {
                     continue;
                 }
                 let s_size = mask.count_ones() as usize;
-                let coalition_with = mask | player_bit;
-
-                let marginal = self.value(coalition_with) - self.value(mask);
-                let weight = factorial(s_size) * factorial(n - s_size - 1) as f64 / factorial(n);
-                total += weight * marginal;
+                let marginal = self.value(mask | player_bit) - self.value(mask);
+                let weight = factorial(s_size) * factorial(n - s_size - 1) / factorial(n);
+                *share += weight * marginal;
             }
-            shapley[player] = total;
         }
         shapley
     }
@@ -81,98 +89,66 @@ impl CooperativeGame {
     /// Check if an allocation is in the core.
     pub fn is_in_core(&self, allocation: &[f64]) -> bool {
         let n = self.n_players;
-        // Efficiency: sum = v(N)
+        if !self.usable(MAX_PLAYERS)
+            || allocation.len() != n
+            || allocation.iter().any(|a| !a.is_finite())
+        {
+            return false;
+        }
         let total: f64 = allocation.iter().sum();
         if (total - self.grand_coalition_value()).abs() > 1e-8 {
             return false;
         }
-
-        // Individual rationality
-        for i in 0..n {
-            if allocation[i] < self.value(1u64 << i) - 1e-8 {
-                return false;
-            }
-        }
-
-        // Coalitional rationality
-        for mask in 1u64..(1u64 << n) {
-            let coalition_sum: f64 = (0..n)
-                .filter(|&i| mask & (1u64 << i) != 0)
-                .map(|i| allocation[i])
-                .sum();
-            if coalition_sum < self.value(mask) - 1e-8 {
-                return false;
-            }
-        }
-        true
+        (1u64..(1u64 << n)).all(|mask| sum_over(allocation, mask) >= self.value(mask) - 1e-8)
     }
 
-    /// Find the core (if non-empty) via constraint satisfaction.
-    /// Returns one allocation in the core, or None if core is empty.
+    /// A point of the core. Above 10 players only the Shapley value is tried,
+    /// so `None` then does not show that the core is empty.
     pub fn find_core_allocation(&self) -> Option<Vec<f64>> {
-        let n = self.n_players;
-        let v_n = self.grand_coalition_value();
-
-        // Simple approach: try the Shapley value
+        // The nucleolus lies in the core whenever the core is not empty.
+        let nucleolus = self.nucleolus();
+        if self.is_in_core(&nucleolus) {
+            return Some(nucleolus);
+        }
         let shapley = self.shapley_value();
-        if self.is_in_core(&shapley) {
-            return Some(shapley);
-        }
-
-        // Try equal division
-        let equal = vec![v_n / n as f64; n];
-        if self.is_in_core(&equal) {
-            return Some(equal);
-        }
-
-        // Try proportional to individual values
-        let indiv_sum: f64 = (0..n).map(|i| self.value(1u64 << i)).sum();
-        if indiv_sum > 1e-10 {
-            let proportional: Vec<f64> = (0..n)
-                .map(|i| v_n * self.value(1u64 << i) / indiv_sum)
-                .collect();
-            if self.is_in_core(&proportional) {
-                return Some(proportional);
-            }
-        }
-
-        None
+        self.is_in_core(&shapley).then_some(shapley)
     }
 
-    /// Check if the game is superadditive.
+    /// False also when it cannot be checked (more than 16 players).
     pub fn is_superadditive(&self) -> bool {
-        let n = self.n_players;
-        for s1 in 1u64..(1u64 << n) {
-            for s2 in 1u64..(1u64 << n) {
-                if s1 & s2 != 0 {
-                    continue;
-                }
+        if !self.usable(16) {
+            return false;
+        }
+        for s1 in 1u64..(1u64 << self.n_players) {
+            // Every non-empty subset of the players outside s1.
+            let rest = ((1u64 << self.n_players) - 1) & !s1;
+            let mut s2 = rest;
+            while s2 != 0 {
                 if self.value(s1 | s2) < self.value(s1) + self.value(s2) - 1e-10 {
                     return false;
                 }
+                s2 = (s2 - 1) & rest;
             }
         }
         true
     }
 
-    /// Check if the game is convex (supermodular).
+    /// False also when it cannot be checked (more than 16 players).
     pub fn is_convex(&self) -> bool {
         let n = self.n_players;
+        if !self.usable(16) {
+            return false;
+        }
         for s in 0u64..(1u64 << n) {
             for i in 0..n {
-                if s & (1u64 << i) != 0 {
-                    continue;
-                }
                 for j in (i + 1)..n {
-                    if s & (1u64 << j) != 0 {
+                    let (bi, bj) = (1u64 << i, 1u64 << j);
+                    if s & (bi | bj) != 0 {
                         continue;
                     }
-                    let s_union_i = s | (1u64 << i);
-                    let s_union_j = s | (1u64 << j);
-                    let s_union_ij = s | (1u64 << i) | (1u64 << j);
-                    let marginal_i = self.value(s_union_i) - self.value(s);
-                    let marginal_ij = self.value(s_union_ij) - self.value(s_union_j);
-                    if marginal_ij < marginal_i - 1e-10 {
+                    let alone = self.value(s | bi) - self.value(s);
+                    let joined = self.value(s | bi | bj) - self.value(s | bj);
+                    if joined < alone - 1e-10 {
                         return false;
                     }
                 }
@@ -181,85 +157,69 @@ impl CooperativeGame {
         true
     }
 
-    /// Compute the nucleolus (approximation via lexicographic center).
+    /// The nucleolus, by the sequence of linear programs that lower the largest
+    /// excess, then the next largest, and so on. NaN for every player above 10
+    /// players, or if there is no imputation.
     pub fn nucleolus(&self) -> Vec<f64> {
         let n = self.n_players;
-        let v_n = self.grand_coalition_value();
-
-        // Start from Shapley value and iteratively improve
-        let mut allocation = self.shapley_value();
-
-        // Simple iterative improvement: reduce maximum excess
-        for _ in 0..100 {
-            let mut max_excess = f64::NEG_INFINITY;
-            let mut worst_coalition = 0u64;
-
-            for mask in 1u64..(1u64 << n) {
-                if mask == (1u64 << n) - 1 {
-                    continue;
-                }
-                let coalition_sum: f64 = (0..n)
-                    .filter(|&i| mask & (1u64 << i) != 0)
-                    .map(|i| allocation[i])
-                    .sum();
-                let excess = self.value(mask) - coalition_sum;
-                if excess > max_excess {
-                    max_excess = excess;
-                    worst_coalition = mask;
-                }
-            }
-
-            if max_excess < 1e-10 {
-                break;
-            }
-
-            // Transfer from players not in worst coalition to those in it
-            let in_coal: Vec<usize> = (0..n)
-                .filter(|&i| worst_coalition & (1u64 << i) != 0)
+        let unknown = vec![f64::NAN; n.min(64)];
+        if !self.usable(10) {
+            return unknown;
+        }
+        let floor: Vec<f64> = (0..n).map(|i| self.value(1u64 << i)).collect();
+        let grand = (1u64 << n) - 1;
+        let spare = self.value(grand) - floor.iter().sum::<f64>();
+        if spare < -1e-9 {
+            return unknown;
+        }
+        // Coalitions with a settled payoff above the floor, and their span.
+        let mut fixed = vec![(grand, spare.max(0.0))];
+        let mut span = Vec::new();
+        extend_span(&mut span, grand, n);
+        let mut above = vec![spare.max(0.0) / n as f64; n];
+        while span.len() < n {
+            let open: Vec<(u64, f64)> = (1..grand)
+                .filter(|&mask| !in_span(&span, mask, n))
+                .map(|mask| (mask, self.value(mask) - sum_over(&floor, mask)))
                 .collect();
-            let out_coal: Vec<usize> = (0..n)
-                .filter(|&i| worst_coalition & (1u64 << i) == 0)
-                .collect();
-
-            if in_coal.is_empty() || out_coal.is_empty() {
-                break;
+            let Some((y, excess, duals)) = crate::lp::least_excess(n, &fixed, &open) else {
+                return unknown;
+            };
+            above = y;
+            // A positive dual means the constraint is tight in every optimum.
+            let before = span.len();
+            for (&(mask, value), dual) in open.iter().zip(duals) {
+                if dual > 1e-7 {
+                    fixed.push((mask, value - excess));
+                    extend_span(&mut span, mask, n);
+                }
             }
-
-            let transfer = max_excess / (in_coal.len() + out_coal.len()) as f64;
-            for &i in &in_coal {
-                allocation[i] += transfer;
-            }
-            for &i in &out_coal {
-                allocation[i] -= transfer;
+            if span.len() == before {
+                return unknown;
             }
         }
-
-        allocation
+        floor.iter().zip(above).map(|(f, y)| f + y).collect()
     }
 
     /// Compute the Banzhaf power index.
     pub fn banzhaf_index(&self) -> Vec<f64> {
         let n = self.n_players;
-        let mut swings = vec![0usize; n];
-
+        if !self.usable(MAX_PLAYERS) {
+            return vec![f64::NAN; n.min(64)];
+        }
+        let mut swings = vec![0.0; n];
         for mask in 0..(1u64 << n) {
-            for i in 0..n {
-                if mask & (1u64 << i) != 0 {
-                    continue;
-                }
-                let with_i = mask | (1u64 << i);
-                let marginal = self.value(with_i) - self.value(mask);
-                if marginal > 1e-10 {
-                    swings[i] += 1;
+            for (i, swing) in swings.iter_mut().enumerate() {
+                if mask & (1u64 << i) == 0 {
+                    *swing += self.value(mask | (1u64 << i)) - self.value(mask);
                 }
             }
         }
-
-        let total: usize = swings.iter().sum();
-        if total == 0 {
+        let total: f64 = swings.iter().sum();
+        if total.abs() < 1e-12 {
             return vec![0.0; n];
         }
-        swings.iter().map(|&s| s as f64 / total as f64).collect()
+        swings.iter().map(|s| s / total).collect()
     }
 }
 
@@ -295,6 +255,37 @@ pub fn glove_game(n_left: usize, n_right: usize) -> CooperativeGame {
         let rights = (n_left..n).filter(|&i| mask & (1u64 << i) != 0).count() as f64;
         lefts.min(rights)
     })
+}
+
+const MAX_PLAYERS: usize = 20;
+
+fn sum_over(x: &[f64], mask: u64) -> f64 {
+    (0..x.len())
+        .filter(|&i| mask & (1u64 << i) != 0)
+        .map(|i| x[i])
+        .sum()
+}
+
+/// The part of the coalition's indicator vector outside the span.
+fn residual(span: &[Vec<f64>], mask: u64, n: usize) -> Vec<f64> {
+    let mut v: Vec<f64> = (0..n).map(|i| ((mask >> i) & 1) as f64).collect();
+    for basis in span {
+        let dot: f64 = v.iter().zip(basis).map(|(a, b)| a * b).sum();
+        v.iter_mut().zip(basis).for_each(|(a, b)| *a -= dot * b);
+    }
+    v
+}
+
+fn in_span(span: &[Vec<f64>], mask: u64, n: usize) -> bool {
+    residual(span, mask, n).iter().all(|x| x.abs() < 1e-9)
+}
+
+fn extend_span(span: &mut Vec<Vec<f64>>, mask: u64, n: usize) {
+    let v = residual(span, mask, n);
+    let norm = v.iter().map(|x| x * x).sum::<f64>().sqrt();
+    if norm > 1e-9 {
+        span.push(v.iter().map(|x| x / norm).collect());
+    }
 }
 
 #[cfg(test)]

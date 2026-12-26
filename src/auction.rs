@@ -1,6 +1,5 @@
 //! Auction theory: first-price, second-price (Vickrey), revenue equivalence, optimal auctions.
 
-use nalgebra::DVector;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 
@@ -53,15 +52,17 @@ pub fn first_price_sealed_bid(bids: &[f64], reserve: f64) -> AuctionResult {
     }
 
     let mut allocations = vec![0.0; n];
-    let mut surplus = vec![0.0; n];
+    let surplus = vec![0.0; n];
     if let Some(w) = winner {
         allocations[w] = 1.0;
     }
 
+    // No bid reaching the reserve means no sale and no money.
+    let price = if winner.is_some() { highest_bid } else { 0.0 };
     AuctionResult {
         winner,
-        payment: highest_bid,
-        revenue: highest_bid,
+        payment: price,
+        revenue: price,
         allocations,
         surplus,
     }
@@ -111,32 +112,34 @@ pub fn english_auction(valuations: &[f64], reserve: f64) -> AuctionResult {
 
 /// Dutch auction (descending): equivalent to first-price in private value model.
 /// Optimal bid for bidder i with uniform [0,1] values and n bidders: b_i = (n-1)/n * v_i
+/// Equilibrium first-price bids for independent values uniform on [0, max].
+fn shaded_bids(valuations: &[f64]) -> Vec<f64> {
+    let n = valuations.len() as f64;
+    valuations.iter().map(|&v| (n - 1.0) / n * v).collect()
+}
+
 pub fn dutch_auction(valuations: &[f64], reserve: f64) -> AuctionResult {
     let n = valuations.len();
-    let bids: Vec<f64> = valuations
-        .iter()
-        .map(|&v| ((n - 1) as f64 / n as f64) * v)
-        .collect();
-    first_price_sealed_bid(&bids, reserve)
+    let mut result = first_price_sealed_bid(&shaded_bids(valuations), reserve);
+    if let Some(w) = result.winner.filter(|&w| w < n) {
+        result.surplus[w] = valuations[w] - result.payment;
+    }
+    result
 }
 
 /// Compute optimal reserve price for a uniform [0,1] auction with n bidders.
 /// For regular distributions: r* = φ^{-1}(0) where φ is virtual valuation.
 /// For uniform[0,1]: r* = 1/2.
-pub fn optimal_reserve_uniform(n_bidders: usize) -> f64 {
+pub fn optimal_reserve_uniform(_n_bidders: usize) -> f64 {
     0.5 // For uniform [0,1]
 }
 
-/// Revenue equivalence theorem verification:
-/// Under certain conditions, all standard auction formats yield the same expected revenue.
+/// First price with equilibrium bids against second price with true values, for
+/// one draw. Their expectations are equal for independent uniform values; a
+/// single draw usually differs.
 pub fn revenue_equivalence_check(valuations: &[f64]) -> RevenueEquivalenceResult {
-    let n = valuations.len();
-    let reserve = 0.0;
-
-    // Expected revenue under different formats
-    let fp = first_price_sealed_bid(valuations, reserve);
-    let sp = second_price_sealed_bid(valuations, reserve);
-
+    let fp = first_price_sealed_bid(&shaded_bids(valuations), 0.0);
+    let sp = second_price_sealed_bid(valuations, 0.0);
     RevenueEquivalenceResult {
         first_price_revenue: fp.revenue,
         second_price_revenue: sp.revenue,
@@ -155,18 +158,30 @@ pub struct RevenueEquivalenceResult {
 /// Myerson's optimal auction for regular distributions.
 /// Computes virtual valuations and runs VCG-like mechanism.
 pub fn optimal_auction(valuations: &[f64], distribution: ValueDistribution) -> AuctionResult {
+    // Invalid distribution parameters lead to no sale.
+    let valid = match distribution {
+        ValueDistribution::Uniform { low, high } => low < high && (high - low).is_finite(),
+        ValueDistribution::Exponential { lambda } => lambda > 0.0 && lambda.is_finite(),
+        ValueDistribution::Normal { mean, std_dev } => {
+            std_dev > 0.0 && std_dev.is_finite() && mean.is_finite()
+        }
+    };
     let virtual_vals: Vec<f64> = valuations
         .iter()
-        .map(|&v| virtual_valuation(v, &distribution))
+        .map(|&v| {
+            if valid && v.is_finite() {
+                virtual_valuation(v, &distribution)
+            } else {
+                f64::NAN
+            }
+        })
         .collect();
 
     // Winner is highest virtual valuation (if positive)
     let mut best: Option<(usize, f64)> = None;
     for (i, &vv) in virtual_vals.iter().enumerate() {
-        if vv > 0.0 {
-            if best.is_none() || vv > best.unwrap().1 {
-                best = Some((i, vv));
-            }
+        if vv > 0.0 && best.is_none_or(|(_, b)| vv > b) {
+            best = Some((i, vv));
         }
     }
 
@@ -211,7 +226,7 @@ pub enum ValueDistribution {
 /// Virtual valuation: φ(v) = v - (1-F(v))/f(v)
 fn virtual_valuation(v: f64, dist: &ValueDistribution) -> f64 {
     match dist {
-        ValueDistribution::Uniform { low, high } => {
+        ValueDistribution::Uniform { low: _, high } => {
             // φ(v) = 2v - high for uniform[low, high]
             2.0 * v - high
         }
@@ -221,9 +236,28 @@ fn virtual_valuation(v: f64, dist: &ValueDistribution) -> f64 {
         }
         ValueDistribution::Normal { mean, std_dev } => {
             // Approximation
-            v - std_dev * std_dev / (v - mean).max(0.01)
+            v - std_dev * mills_ratio((v - mean) / std_dev)
         }
     }
+}
+
+/// (1 - Phi(z)) / phi(z), as the integral of exp(-z t - t^2 / 2) over t >= 0.
+fn mills_ratio(z: f64) -> f64 {
+    if z > 30.0 {
+        return 1.0 / z - 1.0 / z.powi(3);
+    }
+    if z < -30.0 {
+        return f64::INFINITY;
+    }
+    // Simpson's rule; the integrand peaks at -z and is negligible 12 beyond it.
+    let end = if z < 0.0 { 12.0 - z } else { 12.0 };
+    let n = 4000;
+    let h = end / n as f64;
+    let f = |t: f64| (-z * t - 0.5 * t * t).exp();
+    let inner: f64 = (1..n)
+        .map(|i| f(i as f64 * h) * if i % 2 == 1 { 4.0 } else { 2.0 })
+        .sum();
+    (f(0.0) + inner + f(end)) * h / 3.0
 }
 
 fn critical_payment(
@@ -248,8 +282,24 @@ fn critical_payment(
         }
         ValueDistribution::Exponential { lambda } => second_virtual + 1.0 / lambda,
         ValueDistribution::Normal { .. } => {
-            // Approximate inversion
-            second_virtual
+            // The virtual value rises with the value: find the smallest winning
+            // value by bisection, between a losing and the winning one.
+            let mut high = valuations[winner];
+            let mut step = 1.0;
+            let mut low = high - step;
+            while virtual_valuation(low, dist) > second_virtual && step < 1e18 {
+                step *= 2.0;
+                low = high - step;
+            }
+            for _ in 0..100 {
+                let mid = 0.5 * (low + high);
+                if virtual_valuation(mid, dist) > second_virtual {
+                    high = mid;
+                } else {
+                    low = mid;
+                }
+            }
+            high
         }
     }
 }
@@ -267,18 +317,24 @@ pub fn all_pay_auction(bids: &[f64], reserve: f64) -> AuctionResult {
         }
     }
 
-    let total_revenue: f64 = bids.iter().sum();
+    // Bids under the reserve are not entered and are not paid.
+    let entered = |b: f64| b >= reserve && b > 0.0;
+    let total_revenue: f64 = bids.iter().copied().filter(|&b| entered(b)).sum();
     let mut allocations = vec![0.0; n];
     let mut surplus = vec![0.0; n];
     if let Some(w) = winner {
         allocations[w] = 1.0;
-        surplus[w] = highest_bid - bids[w]; // Only winner gets value
-                                            // In all-pay, everyone pays their bid
+    }
+    // The winner's value is not known here; each loser has paid its bid.
+    for (i, &bid) in bids.iter().enumerate() {
+        if entered(bid) && winner != Some(i) {
+            surplus[i] = -bid;
+        }
     }
 
     AuctionResult {
         winner,
-        payment: highest_bid,
+        payment: if winner.is_some() { highest_bid } else { 0.0 },
         revenue: total_revenue,
         allocations,
         surplus,
