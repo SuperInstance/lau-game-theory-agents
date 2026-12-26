@@ -1,8 +1,8 @@
 //! Nash equilibrium computation: support enumeration, best response dynamics, and existence verification.
 
+use crate::normal_form::NormalFormGame;
 use nalgebra::DVector;
 use serde::{Deserialize, Serialize};
-use crate::normal_form::NormalFormGame;
 
 /// A Nash equilibrium: mixed strategies for each player.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -13,7 +13,11 @@ pub struct NashEquilibrium {
 
 /// Compute all Nash equilibria of a 2-player normal form game via support enumeration.
 pub fn support_enumeration(game: &NormalFormGame) -> Vec<NashEquilibrium> {
-    assert_eq!(game.n_players, 2, "Support enumeration only for 2-player games");
+    // Empty also means "not computed": the work grows as 2 to the number of
+    // strategies, so more than 20 in total is not attempted.
+    if !game.is_valid() || game.n_strategies[0].saturating_add(game.n_strategies[1]) > 20 {
+        return vec![];
+    }
     let n1 = game.n_strategies[0];
     let n2 = game.n_strategies[1];
     let mut equilibria = Vec::new();
@@ -39,7 +43,13 @@ fn supports(n: usize, k: usize) -> Vec<Vec<usize>> {
     result
 }
 
-fn generate_supports(start: usize, n: usize, k: usize, current: &mut Vec<usize>, result: &mut Vec<Vec<usize>>) {
+fn generate_supports(
+    start: usize,
+    n: usize,
+    k: usize,
+    current: &mut Vec<usize>,
+    result: &mut Vec<Vec<usize>>,
+) {
     if current.len() == k {
         result.push(current.clone());
         return;
@@ -67,11 +77,11 @@ fn solve_support(game: &NormalFormGame, sup1: &[usize], sup2: &[usize]) -> Optio
     // Variables: q[sup2[0]], q[sup2[1]], ..., q[sup2[k2-1]], v
     // Equations: |sup1| indifference + 1 normalization = |sup1| + 1
     // Variables: |sup2| + 1 (q's + v)
-    
+
     let k1 = sup1.len();
     let k2 = sup2.len();
     let n_vars = k2 + 1; // q[0..k2] and v
-    let n_eq = k1 + 1;   // indifference for each si + normalization
+    let n_eq = k1 + 1; // indifference for each si + normalization
 
     // Build the system for q and v:
     // For each si in sup1: sum_{j_idx} A[si, sup2[j_idx]] * q[j_idx] - v = 0
@@ -120,13 +130,19 @@ fn solve_support(game: &NormalFormGame, sup1: &[usize], sup2: &[usize]) -> Optio
 
     // Validate q
     for j in 0..n2 {
-        if q[j] < -1e-8 { return None; }
+        if q[j] < -1e-8 {
+            return None;
+        }
     }
     for j in 0..n2 {
-        if !sup2.contains(&j) && q[j] > 1e-8 { return None; }
+        if !sup2.contains(&j) && q[j] > 1e-8 {
+            return None;
+        }
     }
     let q_sum: f64 = q.iter().sum();
-    if q_sum < 1e-10 { return None; }
+    if q_sum < 1e-10 {
+        return None;
+    }
     q /= q_sum;
 
     // Now solve for player 1's mixed strategy p that makes player 2 indifferent over sup2
@@ -166,13 +182,19 @@ fn solve_support(game: &NormalFormGame, sup1: &[usize], sup2: &[usize]) -> Optio
     }
 
     for i in 0..n1 {
-        if p[i] < -1e-8 { return None; }
+        if p[i] < -1e-8 {
+            return None;
+        }
     }
     for i in 0..n1 {
-        if !sup1.contains(&i) && p[i] > 1e-8 { return None; }
+        if !sup1.contains(&i) && p[i] > 1e-8 {
+            return None;
+        }
     }
     let p_sum: f64 = p.iter().sum();
-    if p_sum < 1e-10 { return None; }
+    if p_sum < 1e-10 {
+        return None;
+    }
     p /= p_sum;
 
     // Verify best response conditions
@@ -180,21 +202,33 @@ fn solve_support(game: &NormalFormGame, sup1: &[usize], sup2: &[usize]) -> Optio
     let v1 = payoff_against_mixed(a, &p, &q, 0, sup1[0]);
     for &si in sup1 {
         let val = row_against_q(a, si, &q);
-        if (val - v1).abs() > 1e-6 { return None; }
+        if (val - v1).abs() > 1e-6 {
+            return None;
+        }
     }
     for i in 0..n1 {
-        if sup1.contains(&i) { continue; }
-        if row_against_q(a, i, &q) > v1 + 1e-8 { return None; }
+        if sup1.contains(&i) {
+            continue;
+        }
+        if row_against_q(a, i, &q) > v1 + 1e-8 {
+            return None;
+        }
     }
 
     let v2 = col_against_p(b, sup2[0], &p);
     for &sj in sup2 {
         let val = col_against_p(b, sj, &p);
-        if (val - v2).abs() > 1e-6 { return None; }
+        if (val - v2).abs() > 1e-6 {
+            return None;
+        }
     }
     for j in 0..n2 {
-        if sup2.contains(&j) { continue; }
-        if col_against_p(b, j, &p) > v2 + 1e-8 { return None; }
+        if sup2.contains(&j) {
+            continue;
+        }
+        if col_against_p(b, j, &p) > v2 + 1e-8 {
+            return None;
+        }
     }
 
     let ep1 = expected_payoff_2p(a, &p, &q);
@@ -222,7 +256,13 @@ fn col_against_p(b: &nalgebra::DMatrix<f64>, col: usize, p: &DVector<f64>) -> f6
     val
 }
 
-fn payoff_against_mixed(a: &nalgebra::DMatrix<f64>, _p: &DVector<f64>, q: &DVector<f64>, _player: usize, row: usize) -> f64 {
+fn payoff_against_mixed(
+    a: &nalgebra::DMatrix<f64>,
+    _p: &DVector<f64>,
+    q: &DVector<f64>,
+    _player: usize,
+    row: usize,
+) -> f64 {
     row_against_q(a, row, q)
 }
 
@@ -238,7 +278,9 @@ fn expected_payoff_2p(a: &nalgebra::DMatrix<f64>, p: &DVector<f64>, q: &DVector<
 
 /// Best response dynamics: iterate best responses until convergence.
 pub fn best_response_dynamics(game: &NormalFormGame, max_iter: usize) -> Option<NashEquilibrium> {
-    assert_eq!(game.n_players, 2);
+    if !game.is_valid() {
+        return None;
+    }
     let n1 = game.n_strategies[0];
     let n2 = game.n_strategies[1];
     let mut p = DVector::from_element(n1, 1.0 / n1 as f64);
@@ -247,11 +289,15 @@ pub fn best_response_dynamics(game: &NormalFormGame, max_iter: usize) -> Option<
     for _ in 0..max_iter {
         let br1 = game.best_responses(0, &q);
         let mut new_p = DVector::zeros(n1);
-        for &i in &br1 { new_p[i] = 1.0 / br1.len() as f64; }
+        for &i in &br1 {
+            new_p[i] = 1.0 / br1.len() as f64;
+        }
 
         let br2 = game.best_responses(1, &p);
         let mut new_q = DVector::zeros(n2);
-        for &j in &br2 { new_q[j] = 1.0 / br2.len() as f64; }
+        for &j in &br2 {
+            new_q[j] = 1.0 / br2.len() as f64;
+        }
 
         let converged = (&new_p - &p).norm() < 1e-10 && (&new_q - &q).norm() < 1e-10;
         p = new_p;
@@ -273,38 +319,62 @@ pub fn best_response_dynamics(game: &NormalFormGame, max_iter: usize) -> Option<
 
 /// Verify Nash equilibrium conditions for a 2-player game.
 pub fn verify_nash(game: &NormalFormGame, ne: &NashEquilibrium) -> bool {
-    let p = &ne.strategies[0];
-    let q = &ne.strategies[1];
+    let [p, q] = ne.strategies.as_slice() else {
+        return false;
+    };
     let a = &game.payoffs[0];
     let b = &game.payoffs[1];
 
     // Check probabilities are valid
-    for i in 0..p.len() { if p[i] < -1e-8 { return false; } }
-    for j in 0..q.len() { if q[j] < -1e-8 { return false; } }
-    if (p.iter().sum::<f64>() - 1.0).abs() > 1e-6 { return false; }
-    if (q.iter().sum::<f64>() - 1.0).abs() > 1e-6 { return false; }
+    if !game.is_valid()
+        || p.len() != game.n_strategies[0]
+        || q.len() != game.n_strategies[1]
+        || p.iter().chain(q.iter()).any(|v| !v.is_finite())
+    {
+        return false;
+    }
+    for i in 0..p.len() {
+        if p[i] < -1e-8 {
+            return false;
+        }
+    }
+    for j in 0..q.len() {
+        if q[j] < -1e-8 {
+            return false;
+        }
+    }
+    if (p.iter().sum::<f64>() - 1.0).abs() > 1e-6 {
+        return false;
+    }
+    if (q.iter().sum::<f64>() - 1.0).abs() > 1e-6 {
+        return false;
+    }
 
     // Compute payoffs for player 1
     let mut best1 = f64::NEG_INFINITY;
     let mut cur1 = 0.0;
     for i in 0..p.len() {
         let val = row_against_q(a, i, q);
-        if val > best1 { best1 = val; }
+        if val > best1 {
+            best1 = val;
+        }
         cur1 += p[i] * val;
     }
-    if cur1 < best1 - 1e-6 { return false; }
+    if cur1 < best1 - 1e-6 {
+        return false;
+    }
 
     // Compute payoffs for player 2
     let mut best2 = f64::NEG_INFINITY;
     let mut cur2 = 0.0;
     for j in 0..q.len() {
         let val = col_against_p(b, j, p);
-        if val > best2 { best2 = val; }
+        if val > best2 {
+            best2 = val;
+        }
         cur2 += q[j] * val;
     }
-    if cur2 < best2 - 1e-6 { return false; }
-
-    true
+    cur2 >= best2 - 1e-6
 }
 
 #[cfg(test)]
@@ -387,7 +457,7 @@ mod tests {
         let ne = &equilibria[0];
         for p in &ne.strategies {
             for &v in p.iter() {
-                assert!((v - 1.0/3.0).abs() < 0.15, "Expected ~1/3, got {}", v);
+                assert!((v - 1.0 / 3.0).abs() < 0.15, "Expected ~1/3, got {}", v);
             }
         }
     }

@@ -15,22 +15,27 @@
 //! - `bargaining` — Nash bargaining, Rubinstein, Kalai-Smorodinsky
 //! - `agent_game` — Unified API for strategic reasoning
 
-pub mod normal_form;
-pub mod nash;
-pub mod bayesian;
-pub mod extensive;
-pub mod mechanism;
-pub mod cooperative;
-pub mod evolutionary;
+#![allow(clippy::neg_cmp_op_on_partial_ord)]
+
+pub mod agent_game;
 pub mod auction;
 pub mod bargaining;
-pub mod agent_game;
+pub mod bayesian;
+pub mod cooperative;
+pub mod evolutionary;
+pub mod extensive;
+mod lp;
+// `!(a <= b)` is deliberate in places: a NaN must fail the check.
 
-pub use agent_game::{AgentGame, GameType, GameSolution, StrategyRecommendation};
-pub use normal_form::NormalFormGame;
-pub use nash::NashEquilibrium;
-pub use extensive::ExtensiveGame;
-pub use cooperative::CooperativeGame;
-pub use mechanism::Mechanism;
+pub mod mechanism;
+pub mod nash;
+pub mod normal_form;
+
+pub use agent_game::{AgentGame, GameSolution, GameType, StrategyRecommendation};
 pub use auction::AuctionConfig;
 pub use bargaining::BargainingProblem;
+pub use cooperative::CooperativeGame;
+pub use extensive::ExtensiveGame;
+pub use mechanism::Mechanism;
+pub use nash::NashEquilibrium;
+pub use normal_form::NormalFormGame;

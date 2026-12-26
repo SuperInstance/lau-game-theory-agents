@@ -1,15 +1,14 @@
 //! Unified agent game API: strategic reasoning over game theory primitives.
 
-use serde::{Deserialize, Serialize};
-use nalgebra::DVector;
-use crate::normal_form::NormalFormGame;
-use crate::nash::{self, NashEquilibrium};
-use crate::extensive::{ExtensiveGame, BackwardInductionResult};
-use crate::cooperative::CooperativeGame;
 use crate::auction::{self, AuctionConfig, AuctionResult};
 use crate::bargaining::{self, BargainingProblem};
+use crate::cooperative::CooperativeGame;
 use crate::evolutionary::{self, EvolutionaryConfig, EvolutionaryResult};
-use crate::mechanism::{self, Mechanism, VCGResult};
+use crate::extensive::{BackwardInductionResult, ExtensiveGame};
+use crate::nash::{self, NashEquilibrium};
+use crate::normal_form::NormalFormGame;
+use nalgebra::DVector;
+use serde::{Deserialize, Serialize};
 
 /// Type of game being played.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -107,45 +106,37 @@ impl AgentGame {
                     n_players: g.n_players,
                     equilibria,
                     dominant_strategies: dominant,
-                    pareto_optimal: vec![],
+                    pareto_optimal: pareto_profiles(g),
                 }
             }
-            GameType::Extensive(g) => {
-                StrategicAnalysis {
-                    game_type: "Extensive Form".into(),
-                    n_players: g.n_players,
-                    equilibria: vec![],
-                    dominant_strategies: vec![],
-                    pareto_optimal: vec![],
-                }
-            }
-            GameType::Cooperative(g) => {
-                StrategicAnalysis {
-                    game_type: "Cooperative".into(),
-                    n_players: g.n_players,
-                    equilibria: vec![],
-                    dominant_strategies: vec![],
-                    pareto_optimal: vec![],
-                }
-            }
-            GameType::Auction(config) => {
-                StrategicAnalysis {
-                    game_type: "Auction".into(),
-                    n_players: config.n_bidders,
-                    equilibria: vec![],
-                    dominant_strategies: vec![],
-                    pareto_optimal: vec![],
-                }
-            }
-            GameType::Bargaining(_) => {
-                StrategicAnalysis {
-                    game_type: "Bargaining".into(),
-                    n_players: 2,
-                    equilibria: vec![],
-                    dominant_strategies: vec![],
-                    pareto_optimal: vec![],
-                }
-            }
+            GameType::Extensive(g) => StrategicAnalysis {
+                game_type: "Extensive Form".into(),
+                n_players: g.n_players,
+                equilibria: vec![],
+                dominant_strategies: vec![],
+                pareto_optimal: vec![],
+            },
+            GameType::Cooperative(g) => StrategicAnalysis {
+                game_type: "Cooperative".into(),
+                n_players: g.n_players,
+                equilibria: vec![],
+                dominant_strategies: vec![],
+                pareto_optimal: vec![],
+            },
+            GameType::Auction(config) => StrategicAnalysis {
+                game_type: "Auction".into(),
+                n_players: config.n_bidders,
+                equilibria: vec![],
+                dominant_strategies: vec![],
+                pareto_optimal: vec![],
+            },
+            GameType::Bargaining(_) => StrategicAnalysis {
+                game_type: "Bargaining".into(),
+                n_players: 2,
+                equilibria: vec![],
+                dominant_strategies: vec![],
+                pareto_optimal: vec![],
+            },
         }
     }
 
@@ -158,7 +149,9 @@ impl AgentGame {
             }
             GameType::Extensive(g) => {
                 let result = g.backward_induction();
-                GameSolution::ExtensiveForm { backward_induction: result }
+                GameSolution::ExtensiveForm {
+                    backward_induction: result,
+                }
             }
             GameType::Cooperative(g) => {
                 let shapley = g.shapley_value();
@@ -192,11 +185,19 @@ impl AgentGame {
     }
 
     /// Simulate evolutionary dynamics (for symmetric normal form games).
-    pub fn simulate_evolution(&self, initial_freq: DVector<f64>, config: EvolutionaryConfig) -> Option<EvolutionaryResult> {
+    pub fn simulate_evolution(
+        &self,
+        initial_freq: DVector<f64>,
+        config: EvolutionaryConfig,
+    ) -> Option<EvolutionaryResult> {
         match &self.game {
             GameType::NormalForm(g) if g.n_players == 2 => {
                 let payoff = &g.payoffs[0];
-                Some(evolutionary::replicator_dynamics(payoff, &initial_freq, &config))
+                Some(evolutionary::replicator_dynamics(
+                    payoff,
+                    &initial_freq,
+                    &config,
+                ))
             }
             _ => None,
         }
@@ -209,18 +210,25 @@ impl AgentGame {
                 let equilibria = nash::support_enumeration(g);
                 if equilibria.is_empty() {
                     return StrategyRecommendation {
-                        action: "No equilibrium found".into(),
+                        action: "No equilibrium computed".into(),
                         confidence: 0.0,
-                        reasoning: "Game has no computable equilibrium in pure strategies".into(),
+                        reasoning: "The game is invalid or too large to enumerate".into(),
                     };
                 }
                 let ne = &equilibria[0];
-                let strat = &ne.strategies[player];
-                let best = (0..strat.len()).max_by(|&a, &b| strat[a].partial_cmp(&strat[b]).unwrap()).unwrap();
+                let Some(strat) = ne.strategies.get(player) else {
+                    return unknown_player();
+                };
+                let best = (0..strat.len())
+                    .max_by(|&a, &b| strat[a].total_cmp(&strat[b]))
+                    .unwrap();
                 StrategyRecommendation {
                     action: format!("Play strategy {} (probability {:.2})", best, strat[best]),
                     confidence: strat[best],
-                    reasoning: format!("Based on Nash equilibrium analysis, {} equilibria found", equilibria.len()),
+                    reasoning: format!(
+                        "Based on Nash equilibrium analysis, {} equilibria found",
+                        equilibria.len()
+                    ),
                 }
             }
             GameType::Extensive(g) => {
@@ -242,18 +250,24 @@ impl AgentGame {
             }
             GameType::Cooperative(g) => {
                 let sv = g.shapley_value();
+                let Some(&share) = sv.get(player).filter(|v| v.is_finite()) else {
+                    return unknown_player();
+                };
                 StrategyRecommendation {
-                    action: format!("Demand allocation {:.2}", sv[player]),
+                    action: format!("Demand allocation {share:.2}"),
                     confidence: 0.8,
                     reasoning: "Based on Shapley value (fair allocation)".into(),
                 }
             }
             GameType::Auction(config) => {
-                let result = auction::second_price_sealed_bid(&config.valuations, config.reserve_price);
+                let Some(&value) = config.valuations.get(player) else {
+                    return unknown_player();
+                };
                 StrategyRecommendation {
-                    action: format!("Bid truthfully: {:.2}", config.valuations[player]),
+                    action: format!("Bid truthfully: {value:.2}"),
                     confidence: 1.0,
-                    reasoning: "In a Vickrey auction, truthful bidding is a dominant strategy".into(),
+                    reasoning: "In a Vickrey auction, truthful bidding is a dominant strategy"
+                        .into(),
                 }
             }
             GameType::Bargaining(problem) => {
@@ -301,11 +315,42 @@ pub struct StrategyRecommendation {
     pub reasoning: String,
 }
 
+fn unknown_player() -> StrategyRecommendation {
+    StrategyRecommendation {
+        action: "No recommendation".into(),
+        confidence: 0.0,
+        reasoning: "There is no such player or no value for it".into(),
+    }
+}
+
+/// Pure strategy profiles that no other pure profile improves on for one player
+/// without hurting the other.
+fn pareto_profiles(g: &NormalFormGame) -> Vec<Vec<usize>> {
+    if !g.is_valid() || g.n_strategies[0].saturating_mul(g.n_strategies[1]) > 10_000 {
+        return vec![];
+    }
+    let profiles: Vec<[usize; 2]> = (0..g.n_strategies[0])
+        .flat_map(|i| (0..g.n_strategies[1]).map(move |j| [i, j]))
+        .collect();
+    let pay = |s: &[usize; 2]| (g.payoff(0, s), g.payoff(1, s));
+    profiles
+        .iter()
+        .filter(|s| {
+            let (a, b) = pay(s);
+            !profiles.iter().any(|t| {
+                let (x, y) = pay(t);
+                x >= a && y >= b && (x > a || y > b)
+            })
+        })
+        .map(|s| s.to_vec())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::normal_form::NormalFormGame;
     use crate::cooperative::CooperativeGame;
+    use crate::normal_form::NormalFormGame;
     use std::collections::HashMap;
 
     #[test]
@@ -360,7 +405,11 @@ mod tests {
         let config = AuctionConfig::new(vec![10.0, 8.0, 6.0]);
         let ag = AgentGame::auction(config);
         let solution = ag.solve();
-        if let GameSolution::Auction { first_price, second_price } = solution {
+        if let GameSolution::Auction {
+            first_price,
+            second_price,
+        } = solution
+        {
             assert_eq!(first_price.winner, Some(0));
             assert_eq!(second_price.winner, Some(0));
         } else {

@@ -2,7 +2,6 @@
 
 use nalgebra::{DMatrix, DVector};
 use serde::{Deserialize, Serialize};
-use crate::normal_form::NormalFormGame;
 
 /// Configuration for evolutionary dynamics simulation.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -13,7 +12,10 @@ pub struct EvolutionaryConfig {
 
 impl Default for EvolutionaryConfig {
     fn default() -> Self {
-        Self { time_steps: 1000, dt: 0.01 }
+        Self {
+            time_steps: 1000,
+            dt: 0.01,
+        }
     }
 }
 
@@ -38,123 +40,159 @@ pub fn replicator_dynamics(
 ) -> EvolutionaryResult {
     let n = initial_freq.len();
     let mut x = initial_freq.clone();
-    let mut trajectory = Vec::with_capacity(config.time_steps + 1);
-    let mut avg_fitness = Vec::with_capacity(config.time_steps + 1);
-    trajectory.push(x.clone());
-
+    let mut trajectory = vec![x.clone()];
+    let mut avg_fitness = Vec::new();
+    let valid = payoff_matrix.shape() == (n, n)
+        && config.dt > 0.0
+        && config.dt.is_finite()
+        && x.iter().all(|v| v.is_finite() && *v >= 0.0)
+        && x.sum() > 0.0
+        && payoff_matrix.iter().all(|v| v.is_finite());
     let mut converged = false;
-    for _ in 0..config.time_steps {
+    // Capped so that the stored trajectory stays of a reasonable size.
+    for _ in 0..if valid {
+        config.time_steps.min(1_000_000)
+    } else {
+        0
+    } {
         let fitness = payoff_matrix * &x;
         let avg_fit = x.dot(&fitness);
         avg_fitness.push(avg_fit);
-
-        // Replicator equation
-        let dx = &x.component_mul(&(&fitness - DVector::from_element(n, avg_fit))) * config.dt;
-
-        x += dx;
-
-        // Clamp negatives to zero
-        for v in x.iter_mut() {
-            if *v < 0.0 { *v = 0.0; }
+        let rate = x.component_mul(&(&fitness - DVector::from_element(n, avg_fit)));
+        // At rest only if the rate of change itself is close to zero.
+        if rate.norm() < 1e-8 {
+            converged = true;
+            break;
         }
-
-        // Renormalize
-        let sum: f64 = x.iter().sum();
-        if sum > 1e-15 { x /= sum; }
-
+        x += rate * config.dt;
+        x.iter_mut().for_each(|v| *v = v.max(0.0));
+        let sum: f64 = x.sum();
+        if !(sum > 1e-15 && sum.is_finite()) {
+            break;
+        }
+        x /= sum;
         trajectory.push(x.clone());
-
-        // Check convergence
-        if trajectory.len() >= 2 {
-            let diff = &trajectory[trajectory.len() - 1] - &trajectory[trajectory.len() - 2];
-            if diff.norm() < 1e-10 {
-                converged = true;
-                break;
-            }
-        }
     }
-
-    EvolutionaryResult { trajectory, avg_fitness, converged }
+    EvolutionaryResult {
+        trajectory,
+        avg_fitness,
+        converged,
+    }
 }
 
-/// Check if a strategy is an Evolutionarily Stable Strategy (ESS).
-/// A strategy x is ESS if for all y != x:
-/// 1. x^T A x >= y^T A x  (Nash condition)
-/// 2. If x^T A x = y^T A x, then x^T A y > y^T A y  (stability condition)
+/// Whether `strategy` is evolutionarily stable: a best reply to itself that does
+/// strictly better against every other best reply than that reply does against
+/// itself. Also false where this cannot be decided (bad input, more than 12
+/// unused best replies, or a repeated non-negative eigenvalue on a face).
 pub fn is_ess(payoff_matrix: &DMatrix<f64>, strategy: &DVector<f64>) -> bool {
     let n = strategy.len();
     let x = strategy;
-    let ax = payoff_matrix * x;
-    let xax = x.dot(&ax);
+    if n == 0
+        || payoff_matrix.shape() != (n, n)
+        || payoff_matrix.iter().any(|v| !v.is_finite())
+        || x.iter().any(|v| !(*v >= -1e-9))
+        || !((x.sum() - 1.0).abs() < 1e-9)
+    {
+        return false;
+    }
+    let fitness = payoff_matrix * x;
+    let value = x.dot(&fitness);
+    let tol = 1e-9 * payoff_matrix.amax().max(1.0);
+    if fitness.max() > value + tol {
+        return false;
+    }
+    let used: Vec<usize> = (0..n).filter(|&i| x[i] > 1e-9).collect();
+    let unused: Vec<usize> = (0..n)
+        .filter(|&i| x[i] <= 1e-9 && fitness[i] >= value - tol)
+        .collect();
+    if unused.len() > 12 {
+        return false;
+    }
+    // z = y - x lives on the support plus some unused best replies, sums to
+    // zero and is not negative on the latter. Need z'Az < 0 on every such face.
+    (0..(1usize << unused.len())).all(|choice| {
+        let extra: Vec<usize> = (0..unused.len())
+            .filter(|&k| choice & (1 << k) != 0)
+            .map(|k| unused[k])
+            .collect();
+        let face: Vec<usize> = used.iter().chain(&extra).copied().collect();
+        stable_on_face(payoff_matrix, &face, used.len(), tol)
+    })
+}
 
-    // Check against all pure strategies as potential invaders
-    for i in 0..n {
-        let mut y = DVector::zeros(n);
-        y[i] = 1.0;
-
-        // Skip if y == x (same pure strategy)
-        let diff = &y - x;
-        if diff.norm() < 1e-10 { continue; }
-
-        let ay = payoff_matrix * &y;
-        let yax = y.dot(&ax);
-
-        // Condition 1: Nash
-        if yax > xax + 1e-10 {
+/// False if a direction inside this face does not lose.
+fn stable_on_face(a: &DMatrix<f64>, face: &[usize], used: usize, tol: f64) -> bool {
+    let m = face.len();
+    if m < 2 {
+        return true;
+    }
+    // Orthonormal basis of the vectors that sum to zero.
+    let basis = DMatrix::from_fn(m, m - 1, |i, j| {
+        let k = (j + 1) as f64;
+        let scale = (k * (k + 1.0)).sqrt();
+        if i <= j {
+            1.0 / scale
+        } else if i == j + 1 {
+            -k / scale
+        } else {
+            0.0
+        }
+    });
+    let sym = DMatrix::from_fn(m, m, |i, j| {
+        0.5 * (a[(face[i], face[j])] + a[(face[j], face[i])])
+    });
+    let Some(eigen) =
+        nalgebra::SymmetricEigen::try_new(basis.transpose() * sym * &basis, f64::EPSILON, 10_000)
+    else {
+        return false;
+    };
+    (0..m - 1).all(|k| {
+        let lambda = eigen.eigenvalues[k];
+        if lambda < -tol {
+            return true;
+        }
+        let repeated = eigen
+            .eigenvalues
+            .iter()
+            .filter(|&&other| (other - lambda).abs() <= tol)
+            .count()
+            > 1;
+        if repeated {
             return false;
         }
-
-        // Condition 2: Stability
-        if (yax - xax).abs() < 1e-10 {
-            let xay = x.dot(&(payoff_matrix * &y));
-            let yay = y.dot(&ay);
-            if xay <= yay + 1e-10 {
-                return false;
-            }
-        }
-    }
-
-    // Also check mixed strategies (sample some)
-    for i in 0..n {
-        for j in (i+1)..n {
-            for &alpha in &[0.1, 0.3, 0.5, 0.7, 0.9] {
-                let mut y = DVector::zeros(n);
-                y[i] = alpha;
-                y[j] = 1.0 - alpha;
-
-                let yax = y.dot(&ax);
-                if yax > xax + 1e-10 { return false; }
-                if (yax - xax).abs() < 1e-10 {
-                    let ay_full = payoff_matrix * &y;
-                    let xay = x.dot(&ay_full);
-                    let yay = y.dot(&ay_full);
-                    if xay <= yay + 1e-10 { return false; }
-                }
-            }
-        }
-    }
-
-    true
+        // Harmless if neither sign of the direction stays inside the face.
+        let z = &basis * eigen.eigenvectors.column(k);
+        let inside = |sign: f64| (used..m).all(|i| sign * z[i] > 1e-9);
+        !(inside(1.0) || inside(-1.0))
+    })
 }
 
 /// Find all pure ESS in a symmetric game.
 pub fn find_pure_ess(payoff_matrix: &DMatrix<f64>) -> Vec<usize> {
     let n = payoff_matrix.nrows();
-    (0..n).filter(|&i| {
-        let mut x = DVector::zeros(n);
-        x[i] = 1.0;
-        is_ess(payoff_matrix, &x)
-    }).collect()
+    (0..n)
+        .filter(|&i| {
+            let mut x = DVector::zeros(n);
+            x[i] = 1.0;
+            is_ess(payoff_matrix, &x)
+        })
+        .collect()
 }
 
-/// Fitness landscape: compute fitness of each pure strategy against the population.
+/// NaN if the sizes do not fit.
 pub fn fitness_landscape(payoff_matrix: &DMatrix<f64>, population: &DVector<f64>) -> DVector<f64> {
+    if payoff_matrix.ncols() != population.len() {
+        return DVector::from_element(payoff_matrix.nrows(), f64::NAN);
+    }
     payoff_matrix * population
 }
 
 /// Average fitness of the population.
 pub fn average_fitness(payoff_matrix: &DMatrix<f64>, population: &DVector<f64>) -> f64 {
     let fitness = fitness_landscape(payoff_matrix, population);
+    if fitness.len() != population.len() {
+        return f64::NAN;
+    }
     population.dot(&fitness)
 }
 
@@ -167,16 +205,30 @@ pub fn moran_process(
     max_steps: usize,
 ) -> MoranResult {
     let (s1, s2) = strategy_indices;
+    // The two payoffs used must be finite and not negative: they are used as
+    // fitness. Otherwise no step is taken.
+    let n = payoff_matrix.nrows().min(payoff_matrix.ncols());
+    let usable = s1 < n
+        && s2 < n
+        && [(s1, s1), (s1, s2), (s2, s1), (s2, s2)]
+            .iter()
+            .all(|&ij| payoff_matrix[ij] >= 0.0 && payoff_matrix[ij].is_finite());
+    if !usable || initial_count > population_size || population_size == 0 {
+        return MoranResult {
+            steps: 0,
+            fixation: false,
+            final_count: initial_count,
+        };
+    }
     let mut count_s1 = initial_count;
     let mut steps = 0;
-    let mut fixation = false;
 
     let fitness_s1_against_s1 = payoff_matrix[(s1, s1)];
     let fitness_s1_against_s2 = payoff_matrix[(s1, s2)];
     let fitness_s2_against_s1 = payoff_matrix[(s2, s1)];
     let fitness_s2_against_s2 = payoff_matrix[(s2, s2)];
 
-    while count_s1 > 0 && count_s1 < population_size && steps < max_steps {
+    while count_s1 > 0 && count_s1 < population_size && steps < max_steps.min(100_000_000) {
         let n_s1 = count_s1 as f64;
         let n_s2 = (population_size - count_s1) as f64;
         let n = population_size as f64;
@@ -189,6 +241,9 @@ pub fn moran_process(
         let prob_decrease = (n_s2 * f2 / total_fitness) * (n_s1 / n);
 
         let r: f64 = rand_simple();
+        if !total_fitness.is_finite() || total_fitness <= 0.0 {
+            break;
+        }
         if r < prob_increase {
             count_s1 += 1;
         } else if r < prob_increase + prob_decrease {
@@ -197,7 +252,7 @@ pub fn moran_process(
         steps += 1;
     }
 
-    fixation = count_s1 == population_size;
+    let fixation = count_s1 == population_size;
 
     MoranResult {
         steps,
@@ -210,11 +265,13 @@ pub fn moran_process(
 fn rand_simple() -> f64 {
     use std::cell::Cell;
     thread_local! {
-        static STATE: Cell<u64> = Cell::new(12345);
+        static STATE: Cell<u64> = const { Cell::new(12345) };
     }
     STATE.with(|s| {
         let mut v = s.get();
-        v = v.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        v = v
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         s.set(v);
         ((v >> 33) as f64) / (1u64 << 31) as f64
     })
@@ -230,18 +287,12 @@ pub struct MoranResult {
 
 /// Hawk-Dove game payoff matrix.
 pub fn hawk_dove_matrix(v: f64, c: f64) -> DMatrix<f64> {
-    DMatrix::from_row_slice(2, 2, &[
-        (v - c) / 2.0, v,
-        0.0, v / 2.0,
-    ])
+    DMatrix::from_row_slice(2, 2, &[(v - c) / 2.0, v, 0.0, v / 2.0])
 }
 
 /// Coordination game payoff matrix.
 pub fn coordination_matrix(a: f64, b: f64) -> DMatrix<f64> {
-    DMatrix::from_row_slice(2, 2, &[
-        a, 0.0,
-        0.0, b,
-    ])
+    DMatrix::from_row_slice(2, 2, &[a, 0.0, 0.0, b])
 }
 
 #[cfg(test)]
@@ -252,7 +303,10 @@ mod tests {
     fn test_replicator_convergence_coordination() {
         let a = coordination_matrix(3.0, 2.0);
         let init = DVector::from_vec(vec![0.6, 0.4]);
-        let config = EvolutionaryConfig { time_steps: 5000, dt: 0.01 };
+        let config = EvolutionaryConfig {
+            time_steps: 5000,
+            dt: 0.01,
+        };
         let result = replicator_dynamics(&a, &init, &config);
         // Should converge to one of the pure strategies
         let final_freq = result.trajectory.last().unwrap();
@@ -295,7 +349,10 @@ mod tests {
     fn test_replicator_preserves_sum() {
         let a = coordination_matrix(3.0, 2.0);
         let init = DVector::from_vec(vec![0.3, 0.7]);
-        let config = EvolutionaryConfig { time_steps: 100, dt: 0.01 };
+        let config = EvolutionaryConfig {
+            time_steps: 100,
+            dt: 0.01,
+        };
         let result = replicator_dynamics(&a, &init, &config);
         for freq in &result.trajectory {
             let sum: f64 = freq.iter().sum();
@@ -315,8 +372,8 @@ mod tests {
     #[test]
     fn test_hawk_dove_ess_mixed() {
         let a = hawk_dove_matrix(4.0, 6.0);
-        let mixed = DVector::from_vec(vec![0.4, 0.6]); // V/C = 4/6 ≈ 0.67... mixed ESS at V/C
-        // The mixed ESS for Hawk-Dove is at p(hawk) = V/C = 2/3
+        let _mixed = DVector::from_vec(vec![0.4, 0.6]); // V/C = 4/6 ≈ 0.67... mixed ESS at V/C
+                                                        // The mixed ESS for Hawk-Dove is at p(hawk) = V/C = 2/3
         let p_hawk = 4.0 / 6.0;
         let ess_strat = DVector::from_vec(vec![p_hawk, 1.0 - p_hawk]);
         assert!(is_ess(&a, &ess_strat));
