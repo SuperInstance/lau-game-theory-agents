@@ -374,11 +374,7 @@ pub fn verify_nash(game: &NormalFormGame, ne: &NashEquilibrium) -> bool {
         }
         cur2 += q[j] * val;
     }
-    if cur2 < best2 - 1e-6 {
-        return false;
-    }
-
-    true
+    cur2 >= best2 - 1e-6
 }
 
 #[cfg(test)]
