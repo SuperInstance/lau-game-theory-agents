@@ -95,9 +95,12 @@ pub fn is_ess(payoff_matrix: &DMatrix<f64>, strategy: &DVector<f64>) -> bool {
     {
         return false;
     }
+    // Stability does not change when all payoffs are moved or scaled together.
+    let unit = crate::normal_form::unit_range(payoff_matrix);
+    let payoff_matrix = &unit;
     let fitness = payoff_matrix * x;
     let value = x.dot(&fitness);
-    let tol = 1e-9 * payoff_matrix.amax().max(1.0);
+    let tol = 1e-9;
     if fitness.max() > value + tol {
         return false;
     }

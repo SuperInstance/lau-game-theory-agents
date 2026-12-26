@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1
+
+- `support_enumeration`, `verify_nash`, `is_ess`, `nucleolus` and `is_in_core` give the same answer whatever units the payoffs are in. Very small payoffs gave false equilibria, and very large ones lost equilibria or the nucleolus.
+- `dutch_auction` with a reserve uses the bid that allows for it, so a bidder who values the item above the reserve buys.
+- A first-price bid equal to the reserve now wins, as in the second-price auction.
+
 ## 0.2.0
 
 - The nucleolus is computed by linear programming; the core search uses it.

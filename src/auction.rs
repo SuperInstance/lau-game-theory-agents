@@ -45,7 +45,8 @@ pub fn first_price_sealed_bid(bids: &[f64], reserve: f64) -> AuctionResult {
     let mut highest_bid = reserve;
 
     for (i, &bid) in bids.iter().enumerate() {
-        if bid > highest_bid {
+        // A bid equal to the reserve meets it; ties go to the first bidder.
+        if bid >= reserve && (winner.is_none() || bid > highest_bid) {
             highest_bid = bid;
             winner = Some(i);
         }
@@ -112,15 +113,27 @@ pub fn english_auction(valuations: &[f64], reserve: f64) -> AuctionResult {
 
 /// Dutch auction (descending): equivalent to first-price in private value model.
 /// Optimal bid for bidder i with uniform [0,1] values and n bidders: b_i = (n-1)/n * v_i
-/// Equilibrium first-price bids for independent values uniform on [0, max].
-fn shaded_bids(valuations: &[f64]) -> Vec<f64> {
+/// Equilibrium first-price bids for independent values uniform on [0, max]
+/// with a public reserve: `(n-1)/n v + r^n / (n v^(n-1))` from the reserve up.
+/// A value under the reserve cannot win, and its bid stays under it.
+fn shaded_bids(valuations: &[f64], reserve: f64) -> Vec<f64> {
     let n = valuations.len() as f64;
-    valuations.iter().map(|&v| (n - 1.0) / n * v).collect()
+    valuations
+        .iter()
+        .map(|&v| {
+            let shaded = (n - 1.0) / n * v;
+            if reserve > 0.0 && v >= reserve {
+                shaded + reserve * (reserve / v).powf(n - 1.0) / n
+            } else {
+                shaded
+            }
+        })
+        .collect()
 }
 
 pub fn dutch_auction(valuations: &[f64], reserve: f64) -> AuctionResult {
     let n = valuations.len();
-    let mut result = first_price_sealed_bid(&shaded_bids(valuations), reserve);
+    let mut result = first_price_sealed_bid(&shaded_bids(valuations, reserve), reserve);
     if let Some(w) = result.winner.filter(|&w| w < n) {
         result.surplus[w] = valuations[w] - result.payment;
     }
@@ -138,7 +151,7 @@ pub fn optimal_reserve_uniform(_n_bidders: usize) -> f64 {
 /// one draw. Their expectations are equal for independent uniform values; a
 /// single draw usually differs.
 pub fn revenue_equivalence_check(valuations: &[f64]) -> RevenueEquivalenceResult {
-    let fp = first_price_sealed_bid(&shaded_bids(valuations), 0.0);
+    let fp = first_price_sealed_bid(&shaded_bids(valuations, 0.0), 0.0);
     let sp = second_price_sealed_bid(valuations, 0.0);
     RevenueEquivalenceResult {
         first_price_revenue: fp.revenue,

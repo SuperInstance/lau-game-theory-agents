@@ -59,6 +59,19 @@ impl CooperativeGame {
             && self.characteristic_fn.values().all(|v| v.is_finite())
     }
 
+    /// The largest absolute value of any coalition, or 1 if all are zero.
+    fn magnitude(&self) -> f64 {
+        let largest = self
+            .characteristic_fn
+            .values()
+            .fold(0.0_f64, |a, v| a.max(v.abs()));
+        if largest > 0.0 {
+            largest
+        } else {
+            1.0
+        }
+    }
+
     /// Check if a coalition S is empty.
     pub fn is_empty_coalition(&self, coalition: u64) -> bool {
         coalition == 0
@@ -95,11 +108,13 @@ impl CooperativeGame {
         {
             return false;
         }
+        // Rounding grows with the size of the values.
+        let slack = 1e-8 * self.magnitude().max(1.0);
         let total: f64 = allocation.iter().sum();
-        if (total - self.grand_coalition_value()).abs() > 1e-8 {
+        if (total - self.grand_coalition_value()).abs() > slack {
             return false;
         }
-        (1u64..(1u64 << n)).all(|mask| sum_over(allocation, mask) >= self.value(mask) - 1e-8)
+        (1u64..(1u64 << n)).all(|mask| sum_over(allocation, mask) >= self.value(mask) - slack)
     }
 
     /// A point of the core. Above 10 players only the Shapley value is tried,
@@ -166,9 +181,13 @@ impl CooperativeGame {
         if !self.usable(10) {
             return unknown;
         }
-        let floor: Vec<f64> = (0..n).map(|i| self.value(1u64 << i)).collect();
+        // Solved in units of the largest value, so that the tolerances below
+        // and in the simplex method do not depend on the units of the game.
+        let unit = self.magnitude();
+        let value = |mask: u64| self.value(mask) / unit;
+        let floor: Vec<f64> = (0..n).map(|i| value(1u64 << i)).collect();
         let grand = (1u64 << n) - 1;
-        let spare = self.value(grand) - floor.iter().sum::<f64>();
+        let spare = value(grand) - floor.iter().sum::<f64>();
         if spare < -1e-9 {
             return unknown;
         }
@@ -180,7 +199,7 @@ impl CooperativeGame {
         while span.len() < n {
             let open: Vec<(u64, f64)> = (1..grand)
                 .filter(|&mask| !in_span(&span, mask, n))
-                .map(|mask| (mask, self.value(mask) - sum_over(&floor, mask)))
+                .map(|mask| (mask, value(mask) - sum_over(&floor, mask)))
                 .collect();
             let Some((y, excess, duals)) = crate::lp::least_excess(n, &fixed, &open) else {
                 return unknown;
@@ -198,7 +217,11 @@ impl CooperativeGame {
                 return unknown;
             }
         }
-        floor.iter().zip(above).map(|(f, y)| f + y).collect()
+        floor
+            .iter()
+            .zip(above)
+            .map(|(f, y)| (f + y) * unit)
+            .collect()
     }
 
     /// Compute the Banzhaf power index.

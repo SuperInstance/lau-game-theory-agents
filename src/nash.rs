@@ -21,12 +21,19 @@ pub fn support_enumeration(game: &NormalFormGame) -> Vec<NashEquilibrium> {
     let n1 = game.n_strategies[0];
     let n2 = game.n_strategies[1];
     let mut equilibria = Vec::new();
+    let unit = game.normalised();
 
     for sup1_size in 1..=n1 {
         for sup2_size in 1..=n2 {
             for sup1 in supports(n1, sup1_size) {
                 for sup2 in supports(n2, sup2_size) {
-                    if let Some(ne) = solve_support(game, &sup1, &sup2) {
+                    if let Some(mut ne) = solve_support(&unit, &sup1, &sup2) {
+                        let (p, q) = (&ne.strategies[0], &ne.strategies[1]);
+                        ne.expected_payoffs = game
+                            .payoffs
+                            .iter()
+                            .map(|m| expected_payoff_2p(m, p, q))
+                            .collect();
                         equilibria.push(ne);
                     }
                 }
@@ -322,9 +329,6 @@ pub fn verify_nash(game: &NormalFormGame, ne: &NashEquilibrium) -> bool {
     let [p, q] = ne.strategies.as_slice() else {
         return false;
     };
-    let a = &game.payoffs[0];
-    let b = &game.payoffs[1];
-
     // Check probabilities are valid
     if !game.is_valid()
         || p.len() != game.n_strategies[0]
@@ -349,6 +353,10 @@ pub fn verify_nash(game: &NormalFormGame, ne: &NashEquilibrium) -> bool {
     if (q.iter().sum::<f64>() - 1.0).abs() > 1e-6 {
         return false;
     }
+
+    let unit = game.normalised();
+    let a = &unit.payoffs[0];
+    let b = &unit.payoffs[1];
 
     // Compute payoffs for player 1
     let mut best1 = f64::NEG_INFINITY;
