@@ -75,6 +75,15 @@ impl NormalFormGame {
             })
     }
 
+    /// The same game with each player's payoffs moved and scaled onto
+    /// [0, 1]. Equilibria are unchanged, and fixed tolerances then mean the
+    /// same whatever units the payoffs were given in.
+    pub(crate) fn normalised(&self) -> Self {
+        let mut game = self.clone();
+        game.payoffs.iter_mut().for_each(|p| *p = unit_range(p));
+        game
+    }
+
     /// Classic Prisoner's Dilemma.
     pub fn prisoners_dilemma() -> Self {
         Self::from_arrays(
@@ -228,6 +237,18 @@ impl NormalFormGame {
             return f64::NAN;
         }
         mixed[0].dot(&(&self.payoffs[player] * &mixed[1]))
+    }
+}
+
+/// A finite matrix moved and scaled onto [0, 1]; all zeros if it is constant.
+pub(crate) fn unit_range(m: &DMatrix<f64>) -> DMatrix<f64> {
+    let (low, high) = (m.min(), m.max());
+    // Halved first, so that the span of huge values does not overflow.
+    let span = high / 2.0 - low / 2.0;
+    if span > 0.0 {
+        m.map(|v| (v / 2.0 - low / 2.0) / span)
+    } else {
+        m.map(|_| 0.0)
     }
 }
 
