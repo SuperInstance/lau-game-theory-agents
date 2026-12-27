@@ -82,6 +82,15 @@ Empty, NaN or `false` can also mean "not computed":
 
 80 tests covering all game types, equilibrium computation, mechanism design, and evolutionary dynamics.
 
+## Links
+
+- API docs: https://docs.rs/lau-game-theory-agents
+- crates.io: https://crates.io/crates/lau-game-theory-agents
+- Sibling crate: [lau-hodge-theory](https://crates.io/crates/lau-hodge-theory)
+- Sibling crate: [lau-algebraic-geometry](https://crates.io/crates/lau-algebraic-geometry)
+- Sibling crate: [lau-category-theory](https://crates.io/crates/lau-category-theory)
+- Sibling crate: [lau-dg-algebra](https://crates.io/crates/lau-dg-algebra)
+
 ## License
 
 MIT
